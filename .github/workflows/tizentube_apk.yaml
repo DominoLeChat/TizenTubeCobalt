@@ -45,7 +45,7 @@ on:
 # A newer push waits for the running build instead of cancelling it: the
 # running build will save a cache that makes the next one incremental.
 concurrency:
-  group: tizentube-apk-${{ github.event.pull_request.number || github.ref }}
+  group: tizentube-apk-v2-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 
 permissions:
