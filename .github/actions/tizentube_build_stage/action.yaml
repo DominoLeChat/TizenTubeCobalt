@@ -1,0 +1,105 @@
+name: TizenTube build stage
+description: >
+  Runs one stage of the resumable TizenTube Cobalt Android build on a
+  GitHub-hosted runner (see .github/tizentube/build.sh).
+
+inputs:
+  platform:
+    description: Cobalt platform (android-arm or android-arm64).
+    required: true
+  build_type:
+    description: Cobalt build type (devel, qa or gold).
+    required: true
+  ref_sha:
+    description: Commit to build.
+    required: true
+  stage:
+    description: Stage number, starting at 1.
+    required: true
+  previous_stage:
+    description: Number of the previous stage (empty for the first stage).
+    required: false
+    default: ''
+  last_stage:
+    description: "'true' if no stage follows this one."
+    required: true
+  keystore_base64:
+    description: Base64 of the signing keystore (optional).
+    required: false
+    default: ''
+  job_budget_minutes:
+    description: Minutes this job may run (must stay under timeout-minutes).
+    required: false
+    default: '350'
+
+outputs:
+  done:
+    description: "'true' once the APK is built."
+    value: ${{ steps.build.outputs.done }}
+
+runs:
+  using: composite
+  steps:
+    - name: Record start time
+      shell: bash
+      run: |
+        echo "TT_JOB_START=$(date +%s)" >> "${GITHUB_ENV}"
+        echo "TT_ROOT=/home/runner/tt" >> "${GITHUB_ENV}"
+
+    - name: Maximize disk space
+      shell: bash
+      run: bash "${GITHUB_WORKSPACE}/.github/tizentube/free_disk.sh" "${TT_ROOT}"
+
+    - name: Install host packages
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq gperf zstd gcc-multilib pkgconf >/dev/null
+
+    - name: Sync sources
+      shell: bash
+      env:
+        TT_SHA: ${{ inputs.ref_sha }}
+        TT_REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
+      run: bash "${GITHUB_WORKSPACE}/.github/tizentube/sync.sh"
+
+    - name: Download previous stage
+      if: inputs.previous_stage != ''
+      uses: actions/download-artifact@v4
+      with:
+        name: tt-out-${{ inputs.platform }}-${{ inputs.previous_stage }}
+        path: /home/runner/tt/prev
+
+    - name: Build
+      id: build
+      shell: bash
+      env:
+        TT_PLATFORM: ${{ inputs.platform }}
+        TT_BUILD_TYPE: ${{ inputs.build_type }}
+        TT_STAGE: ${{ inputs.stage }}
+        TT_LAST_STAGE: ${{ inputs.last_stage }}
+        TT_JOB_BUDGET_MIN: ${{ inputs.job_budget_minutes }}
+        TT_KEYSTORE_BASE64: ${{ inputs.keystore_base64 }}
+      run: bash "${GITHUB_WORKSPACE}/.github/tizentube/build.sh"
+
+    - name: Upload out/ for the next stage
+      if: steps.build.outputs.done == 'false'
+      uses: actions/upload-artifact@v4
+      with:
+        name: tt-out-${{ inputs.platform }}-${{ inputs.stage }}
+        path: /home/runner/tt/next/out.tar.zst
+        compression-level: 0
+        retention-days: 2
+        overwrite: true
+        if-no-files-found: error
+
+    - name: Upload APK
+      if: steps.build.outputs.done == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: apk-${{ inputs.platform }}
+        path: /home/runner/tt/dist/*.apk
+        compression-level: 0
+        retention-days: 30
+        overwrite: true
+        if-no-files-found: error
