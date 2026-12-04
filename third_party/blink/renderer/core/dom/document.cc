@@ -32,6 +32,8 @@
 #include <algorithm>
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/auto_reset.h"
@@ -4022,6 +4024,30 @@ void Document::ImplicitClose() {
     }
 
     if (script_container) {
+      // Point the userscript's built-in updater, which queries
+      // api.github.com/repos/reisxd/TizenTubeCobalt/releases, at the releases of
+      // this build's repository instead. Must run before the userscript.
+      static constexpr char kTizenTubeUpstreamRepo[] = "reisxd/TizenTubeCobalt";
+      static constexpr char kTizenTubeReleaseRepo[] = "DominoLeChat/TizenTubeCobalt";
+      if (std::string_view(kTizenTubeReleaseRepo) != kTizenTubeUpstreamRepo) {
+        auto* updater_script = CreateRawElement(html_names::kScriptTag);
+        std::string updater_patch =
+            std::string(R"((function() {
+  const from = 'api.github.com/repos/)") + kTizenTubeUpstreamRepo +
+            R"(/';
+  const to = 'api.github.com/repos/)" + kTizenTubeReleaseRepo + R"(/';
+  const originalFetch = window.fetch;
+  window.fetch = function(input, init) {
+    if (typeof input === 'string' && input.indexOf(from) !== -1) {
+      input = input.replace(from, to);
+    }
+    return originalFetch.call(this, input, init);
+  };
+})();)";
+        updater_script->setTextContent(AtomicString(updater_patch.c_str()));
+        script_container->appendChild(updater_script);
+      }
+
       auto* script = CreateRawElement(html_names::kScriptTag);
 
       double epoch_time = base::Time::Now().InMillisecondsFSinceUnixEpochIgnoringNull();

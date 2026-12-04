@@ -78,22 +78,34 @@ if [[ -s "${CHANGED_LIST}" ]]; then
   done < "${CHANGED_LIST}"
 fi
 
-# --- GN ------------------------------------------------------------------------
+# --- GN ---------------------------------------------------------------------------
+# args.gn is rewritten at every stage (a restored cache may come from another
+# version); when it changes, ninja re-runs gn by itself.
+mkdir -p "${OUT}"
+ARGS_TMP="$(mktemp)"
+{
+  echo "build_type = \"${TT_BUILD_TYPE}\""
+  case "${TT_BUILD_TYPE}" in
+    devel) echo "is_debug = false" ;;
+    qa) echo "is_official_build = true"; echo "exclude_unwind_tables = false" ;;
+    gold) echo "is_official_build = true"; echo "cobalt_is_release_build = true" ;;
+    *) echo "::error::Unsupported build type ${TT_BUILD_TYPE}" >&2; exit 1 ;;
+  esac
+  # No debug info: keeps out/ (and the artifact passed between stages) small.
+  echo "symbol_level = 0"
+  if [[ -n "${TT_VERSION_NAME:-}" && -n "${TT_VERSION_CODE:-}" ]]; then
+    echo "tizentube_version_name = \"${TT_VERSION_NAME}\""
+    echo "tizentube_version_code = \"${TT_VERSION_CODE}\""
+  fi
+  echo "import(\"//cobalt/build/configs/${TT_PLATFORM}/args.gn\")"
+} > "${ARGS_TMP}"
+if ! cmp -s "${ARGS_TMP}" "${OUT}/args.gn"; then
+  mv "${ARGS_TMP}" "${OUT}/args.gn"
+else
+  rm -f "${ARGS_TMP}"
+fi
+cat "${OUT}/args.gn"
 if [[ ! -f "${OUT}/build.ninja" ]]; then
-  mkdir -p "${OUT}"
-  {
-    echo "build_type = \"${TT_BUILD_TYPE}\""
-    case "${TT_BUILD_TYPE}" in
-      devel) echo "is_debug = false" ;;
-      qa) echo "is_official_build = true"; echo "exclude_unwind_tables = false" ;;
-      gold) echo "is_official_build = true"; echo "cobalt_is_release_build = true" ;;
-      *) echo "::error::Unsupported build type ${TT_BUILD_TYPE}" >&2; exit 1 ;;
-    esac
-    # No debug info: keeps out/ (and the artifact passed between stages) small.
-    echo "symbol_level = 0"
-    echo "import(\"//cobalt/build/configs/${TT_PLATFORM}/args.gn\")"
-  } > "${OUT}/args.gn"
-  cat "${OUT}/args.gn"
   (cd "${SRC}" && "${GN}" gen "${OUT_REL}")
 fi
 

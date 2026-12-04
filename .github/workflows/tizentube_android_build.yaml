@@ -19,6 +19,14 @@ on:
         description: Commit to build.
         type: string
         required: true
+      version_name:
+        description: App version name (empty keeps the one in BUILD.gn).
+        type: string
+        default: ''
+      version_code:
+        description: App version code (empty keeps the one in BUILD.gn).
+        type: string
+        default: ''
     secrets:
       keystore_base64:
         required: false
@@ -53,6 +61,8 @@ jobs:
           stage: '1'
           previous_stage: ''
           last_stage: 'false'
+          version_name: ${{ inputs.version_name }}
+          version_code: ${{ inputs.version_code }}
           keystore_base64: ${{ secrets.keystore_base64 }}
 
   stage2:
@@ -81,6 +91,8 @@ jobs:
           stage: '2'
           previous_stage: '1'
           last_stage: 'false'
+          version_name: ${{ inputs.version_name }}
+          version_code: ${{ inputs.version_code }}
           keystore_base64: ${{ secrets.keystore_base64 }}
 
   stage3:
@@ -109,6 +121,8 @@ jobs:
           stage: '3'
           previous_stage: '2'
           last_stage: 'false'
+          version_name: ${{ inputs.version_name }}
+          version_code: ${{ inputs.version_code }}
           keystore_base64: ${{ secrets.keystore_base64 }}
 
   stage4:
@@ -137,6 +151,8 @@ jobs:
           stage: '4'
           previous_stage: '3'
           last_stage: 'false'
+          version_name: ${{ inputs.version_name }}
+          version_code: ${{ inputs.version_code }}
           keystore_base64: ${{ secrets.keystore_base64 }}
 
   stage5:
@@ -165,4 +181,6 @@ jobs:
           stage: '5'
           previous_stage: '4'
           last_stage: 'true'
+          version_name: ${{ inputs.version_name }}
+          version_code: ${{ inputs.version_code }}
           keystore_base64: ${{ secrets.keystore_base64 }}

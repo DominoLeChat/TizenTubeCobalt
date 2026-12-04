@@ -23,6 +23,14 @@ inputs:
   last_stage:
     description: "'true' if no stage follows this one."
     required: true
+  version_name:
+    description: App version name (e.g. 2.0.4); empty keeps the one in BUILD.gn.
+    required: false
+    default: ''
+  version_code:
+    description: App version code; empty keeps the one in BUILD.gn.
+    required: false
+    default: ''
   keystore_base64:
     description: Base64 of the signing keystore (optional).
     required: false
@@ -100,6 +108,8 @@ runs:
         TT_LAST_STAGE: ${{ inputs.last_stage }}
         TT_JOB_BUDGET_MIN: ${{ inputs.job_budget_minutes }}
         TT_KEYSTORE_BASE64: ${{ inputs.keystore_base64 }}
+        TT_VERSION_NAME: ${{ inputs.version_name }}
+        TT_VERSION_CODE: ${{ inputs.version_code }}
         # Never save caches from pull requests opened from forks.
         TT_SAVE_CACHE: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
       run: bash "${GITHUB_WORKSPACE}/.github/tizentube/build.sh"
