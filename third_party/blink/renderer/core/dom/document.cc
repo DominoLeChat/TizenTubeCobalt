@@ -4011,7 +4011,10 @@ void Document::ImplicitClose() {
   load_event_progress_ = kLoadEventInProgress;
 
   // TizenTube userscript injection.
-  if (IsA<HTMLDocument>(this)) {
+  // Only inject into the top-level document: injecting into every iframe made
+  // the userscript run several times per page (in ad/embed frames too) and
+  // could show the "JSDelivr is not reachable" dialog once per frame.
+  if (IsA<HTMLDocument>(this) && GetFrame() && GetFrame()->IsMainFrame()) {
     Element* script_container = head();
 
     if (!script_container) {

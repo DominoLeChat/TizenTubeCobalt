@@ -51,7 +51,9 @@ void H5vccTizentubeImpl::InstallAppFromURL(const std::string& url, InstallAppFro
     JNIEnv* env = AttachCurrentThread();
     bool result = StarboardBridge::GetInstance()->InstallAppFromURL(env, url.c_str());
     std::move(callback).Run(result);
-    return;
+  #else
+    // Mojo requires every response callback to be run.
+    std::move(callback).Run(false);
   #endif  // BUILDFLAG(IS_ANDROID)
 }
 
@@ -61,7 +63,9 @@ void H5vccTizentubeImpl::GetVersion(GetVersionCallback callback) {
     JNIEnv* env = AttachCurrentThread();
     std::string version = StarboardBridge::GetInstance()->GetVersion(env);
     std::move(callback).Run(version);
-    return;
+  #else
+    // Mojo requires every response callback to be run.
+    std::move(callback).Run(std::string());
   #endif  // BUILDFLAG(IS_ANDROID)
 }
 
@@ -71,7 +75,9 @@ void H5vccTizentubeImpl::GetArchitecture(GetArchitectureCallback callback) {
     JNIEnv* env = AttachCurrentThread();
     std::string architecture = StarboardBridge::GetInstance()->GetArchitecture(env);
     std::move(callback).Run(architecture);
-    return;
+  #else
+    // Mojo requires every response callback to be run.
+    std::move(callback).Run(std::string());
   #endif  // BUILDFLAG(IS_ANDROID)
 }
 
@@ -81,7 +87,9 @@ void H5vccTizentubeImpl::GetBrandAndModel(GetBrandAndModelCallback callback) {
     JNIEnv* env = AttachCurrentThread();
     std::string brand_and_model = StarboardBridge::GetInstance()->GetBrandAndModel(env);
     std::move(callback).Run(brand_and_model);
-    return;
+  #else
+    // Mojo requires every response callback to be run.
+    std::move(callback).Run(std::string());
   #endif  // BUILDFLAG(IS_ANDROID)
 }
 

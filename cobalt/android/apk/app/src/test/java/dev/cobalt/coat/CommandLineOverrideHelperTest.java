@@ -25,6 +25,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.shadows.ShadowBuild;
 
 /** CommandLineOverrideHelperTest. */
 @RunWith(RobolectricTestRunner.class)
@@ -39,6 +40,26 @@ public class CommandLineOverrideHelperTest {
   public void testDefaultCommandLineOverridesList() {
     List<String> overrides = CommandLineOverrideHelper.getDefaultCommandLineOverridesList();
     assertThat(overrides.contains("--use-custom-android-fonts-xml")).isTrue();
+  }
+
+  @Test
+  public void testNvidiaShieldDoesNotForceAngle() {
+    ShadowBuild.setManufacturer("NVIDIA");
+    ShadowBuild.setBrand("NVIDIA");
+    ShadowBuild.setModel("SHIELD Android TV");
+    assertThat(CommandLineOverrideHelper.isNvidiaShield()).isTrue();
+    // Shield must stay on the native GL driver with the validating decoder,
+    // whatever the ABI (the 2019 SHIELD TV only runs 32-bit builds).
+    List<String> overrides = CommandLineOverrideHelper.getDefaultCommandLineOverridesList();
+    assertThat(overrides).doesNotContain("--use-angle=gles");
+  }
+
+  @Test
+  public void testNonShieldIsNotDetectedAsShield() {
+    ShadowBuild.setManufacturer("Google");
+    ShadowBuild.setBrand("google");
+    ShadowBuild.setModel("Chromecast");
+    assertThat(CommandLineOverrideHelper.isNvidiaShield()).isFalse();
   }
 
   @Test

@@ -14,9 +14,11 @@
 
 package dev.cobalt.coat;
 
+import android.os.Build;
 import androidx.annotation.NonNull;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.StringJoiner;
 import org.chromium.base.BuildInfo;
 import org.chromium.base.CommandLine;
@@ -55,7 +57,12 @@ public final class CommandLineOverrideHelper {
     // Set default raster threads to 2 for smoother performance.
     paramOverrides.add("--num-raster-threads=2");
     // Enforce ANGLE to use GLES backend by default on Android platforms excluding arm64.
-    if (!"arm64".equals(BuildInfo.getArch())) {
+    // NVIDIA Shield devices are excluded: they must use the validating command
+    // decoder on the native GL driver (see UsePassthroughCommandDecoder() in
+    // ui/gl/gl_features.cc). Forcing ANGLE there makes the Tegra driver drop
+    // draws to the window surface, so the UI freezes on stale frames on the
+    // 32-bit-only 2019 SHIELD TV.
+    if (!"arm64".equals(BuildInfo.getArch()) && !isNvidiaShield()) {
       paramOverrides.add("--use-angle=gles");
     }
     // Hide scrollbars to avoid memory allocation.
@@ -64,6 +71,13 @@ public final class CommandLineOverrideHelper {
     paramOverrides.add("--use-custom-android-fonts-xml");
 
     return paramOverrides;
+  }
+
+  /** Returns true when running on an NVIDIA Shield device. */
+  static boolean isNvidiaShield() {
+    return "NVIDIA".equalsIgnoreCase(Build.MANUFACTURER)
+        || "NVIDIA".equalsIgnoreCase(Build.BRAND)
+        || (Build.MODEL != null && Build.MODEL.toLowerCase(Locale.US).contains("shield"));
   }
 
   public static StringJoiner getDefaultJsFlagOverridesList() {

@@ -38,7 +38,6 @@ import android.util.Rational;
 import android.view.Surface;
 import android.view.Display;
 import android.view.InputDevice;
-import android.view.Surface;
 import android.view.accessibility.CaptioningManager;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
@@ -1042,8 +1041,13 @@ public class BaseStarboardBridge {
     executor.execute(() -> {
       java.io.File apkFile = new java.io.File(mAppContext.getFilesDir(), "downloaded_app.apk");
       boolean success = false;
+      // Remove any leftover from a previous (possibly interrupted) download so
+      // the installer never picks up a truncated APK.
+      if (apkFile.exists() && !apkFile.delete()) {
+        Log.w(TAG, "Unable to delete previous update file " + apkFile);
+      }
       try (java.io.InputStream in = new java.net.URL(url).openStream();
-           java.io.OutputStream out = new java.io.FileOutputStream(apkFile)) {
+          java.io.OutputStream out = new java.io.FileOutputStream(apkFile)) {
         byte[] buffer = new byte[8192];
         int len;
         long total = 0;
@@ -1052,8 +1056,15 @@ public class BaseStarboardBridge {
           total += len;
         }
         out.flush();
-        success = true;
+        success = total > 0;
+        if (!success) {
+          Log.e(TAG, "Downloaded update from " + url + " is empty");
+        }
       } catch (Exception e) {
+        Log.e(TAG, "Failed to download update from " + url, e);
+      }
+      if (!success && apkFile.exists()) {
+        apkFile.delete();
       }
       if (success) {
         mainHandler.post(() -> {
@@ -1072,9 +1083,9 @@ public class BaseStarboardBridge {
               mAppContext.startActivity(installIntent);
             }
           } catch (Exception e) {
+            Log.e(TAG, "Failed to launch the package installer", e);
           }
         });
-      } else {
       }
       executor.shutdown();
     });
@@ -1095,7 +1106,26 @@ public class BaseStarboardBridge {
 
   @CalledByNative
   protected String getBrandAndModel() {
-    return Settings.Global.getString(mAppContext.getContentResolver(), "device_name");
+    String deviceName = null;
+    try {
+      deviceName = Settings.Global.getString(mAppContext.getContentResolver(), "device_name");
+    } catch (RuntimeException e) {
+      Log.w(TAG, "Unable to read device_name", e);
+    }
+    if (deviceName == null || deviceName.trim().isEmpty()) {
+      // Some devices do not set Settings.Global.DEVICE_NAME; fall back to the
+      // build properties so the cast/DIAL name is never empty.
+      String manufacturer = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+      String model = Build.MODEL == null ? "" : Build.MODEL.trim();
+      if (!manufacturer.isEmpty()
+          && !model.toLowerCase(java.util.Locale.US)
+              .startsWith(manufacturer.toLowerCase(java.util.Locale.US))) {
+        deviceName = manufacturer + " " + model;
+      } else {
+        deviceName = model;
+      }
+    }
+    return deviceName;
   }
 
   @CalledByNative
@@ -1132,9 +1162,13 @@ public class BaseStarboardBridge {
         int contentPreference = displayManager.getMatchContentFrameRateUserPreference();
         if (contentPreference == DisplayManager.MATCH_CONTENT_FRAMERATE_NEVER) return;
         else if (contentPreference == DisplayManager.MATCH_CONTENT_FRAMERATE_SEAMLESSS_ONLY) {
-          if (canBeSeamless) {
-            strategy = Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS;
+          // The user only allows seamless switches. Previously a non seamless
+          // rate fell through with CHANGE_FRAME_RATE_ALWAYS and caused a mode
+          // switch (black screen / HDMI resync) against the user's setting.
+          if (!canBeSeamless) {
+            return;
           }
+          strategy = Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS;
         } else if (contentPreference == DisplayManager.MATCH_CONTENT_FRAMERATE_ALWAYS) {
           strategy = Surface.CHANGE_FRAME_RATE_ALWAYS;
         } else {
@@ -1153,16 +1187,32 @@ public class BaseStarboardBridge {
 
   @CalledByNative
   protected void enterPIP() {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      Activity activity = mActivityHolder.get();
-      if (activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
-        Rational aspectRatio = new Rational(1920, 1080);
-            PictureInPictureParams params = new PictureInPictureParams.Builder()
-                    .setAspectRatio(aspectRatio)
-                    .build();
-            Boolean result = activity.enterPictureInPictureMode(params);
-      }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+      return;
     }
+    Activity activity = mActivityHolder.get();
+    if (activity == null || activity.isFinishing()) {
+      return;
+    }
+    if (!activity
+        .getPackageManager()
+        .hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+      return;
+    }
+    // enterPictureInPictureMode() must be called from the UI thread; this is
+    // invoked from the renderer thread through JNI.
+    activity.runOnUiThread(
+        () -> {
+          try {
+            PictureInPictureParams params =
+                new PictureInPictureParams.Builder()
+                    .setAspectRatio(new Rational(16, 9))
+                    .build();
+            activity.enterPictureInPictureMode(params);
+          } catch (IllegalStateException | IllegalArgumentException e) {
+            Log.w(TAG, "Unable to enter picture-in-picture", e);
+          }
+        });
   }
 
   @CalledByNative
@@ -1175,11 +1225,19 @@ public class BaseStarboardBridge {
     Activity activity = mActivityHolder.get();
     if (activity == null) return;
     activity.runOnUiThread(() -> {
-      new AlertDialog.Builder(activity)
-          .setTitle(title)
-          .setMessage(message)
-          .setPositiveButton(android.R.string.ok, null)
-          .show();
+      if (activity.isFinishing() || activity.isDestroyed()) {
+        return;
+      }
+      try {
+        new AlertDialog.Builder(activity)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok, null)
+            .show();
+      } catch (RuntimeException e) {
+        // WindowManager.BadTokenException if the window went away meanwhile.
+        Log.w(TAG, "Unable to show alert dialog", e);
+      }
     });
   }
 

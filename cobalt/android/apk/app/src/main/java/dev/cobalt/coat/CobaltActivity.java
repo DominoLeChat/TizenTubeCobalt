@@ -60,7 +60,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.chromium.base.CommandLine;
@@ -1013,9 +1012,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
   }
 
   private static boolean isNvidiaShield() {
-    return "NVIDIA".equalsIgnoreCase(Build.MANUFACTURER)
-        || "NVIDIA".equalsIgnoreCase(Build.BRAND)
-        || (Build.MODEL != null && Build.MODEL.toLowerCase(Locale.US).contains("shield"));
+    return CommandLineOverrideHelper.isNvidiaShield();
   }
 
   private boolean isDisplayOn() {
@@ -1105,15 +1102,36 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
     if (Build.VERSION.SDK_INT < 30) {
       return;
     }
+    // Surface.setFrameRate() rejects negative, NaN or infinite values. 0 means
+    // "no preference" and is used to reset the display mode.
+    if (Float.isNaN(frameRate) || Float.isInfinite(frameRate) || frameRate < 0) {
+      Log.w(TAG, "Ignoring invalid frame rate: " + frameRate);
+      return;
+    }
 
     Runnable runnable =
         new Runnable() {
           @Override
           public void run() {
+            // There is no video surface when nothing is playing (e.g. when the
+            // page sets the frame rate before the player is created, or after
+            // it was destroyed). Calling into a null or released surface used
+            // to crash the app.
             Surface videoSurface = VideoSurfaceView.getCurrentSurface();
-            if (Build.VERSION.SDK_INT == 30) videoSurface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
-            else if (Build.VERSION.SDK_INT >= 31)
-              videoSurface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, strategy);
+            if (videoSurface == null || !videoSurface.isValid()) {
+              Log.w(TAG, "setFrameRate(" + frameRate + ") skipped: no valid video surface");
+              return;
+            }
+            try {
+              if (Build.VERSION.SDK_INT >= 31) {
+                videoSurface.setFrameRate(
+                    frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, strategy);
+              } else {
+                videoSurface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+              }
+            } catch (IllegalArgumentException | IllegalStateException e) {
+              Log.w(TAG, "Failed to set frame rate to " + frameRate, e);
+            }
           }
         };
 
