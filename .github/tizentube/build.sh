@@ -54,11 +54,29 @@ if [[ -f "${PREV_ARCHIVE}" ]]; then
   rm -f "${PREV_ARCHIVE}"
 fi
 
+# Files changed since the restored out/ was built (cross-run cache, see
+# find_cache.sh). The list travels with out/ so later stages of this run still
+# rebuild them.
+CHANGED_LIST="${OUT}/tt_changed_files.txt"
+if [[ -f "${TT_ROOT}/changed_files.txt" ]]; then
+  mkdir -p "${OUT}"
+  cp "${TT_ROOT}/changed_files.txt" "${CHANGED_LIST}"
+fi
+
 # Reset every source mtime to the same old date so freshly synced sources are
 # never newer than restored build outputs.
 echo "Resetting source timestamps"
 find "${SRC}" -path "${SRC}/out" -prune -o -print0 \
   | xargs -0 -r -P "$(nproc)" -n 2000 touch -h -c -d '2000-01-01 00:00:00'
+
+# ...except files changed since the cached build, which must look newer than
+# their outputs so ninja rebuilds them.
+if [[ -s "${CHANGED_LIST}" ]]; then
+  echo "Marking $(wc -l < "${CHANGED_LIST}") changed file(s) as modified"
+  while IFS= read -r f; do
+    if [[ -e "${SRC}/${f}" ]]; then touch -h "${SRC}/${f}"; fi
+  done < "${CHANGED_LIST}"
+fi
 
 # --- GN ------------------------------------------------------------------------
 if [[ ! -f "${OUT}/build.ninja" ]]; then
@@ -97,6 +115,14 @@ if (( rc == 0 )); then
   mkdir -p "${DIST}"
   cp "${OUT}/apks/Cobalt.apk" "${DIST}/TizenTubeCobalt-${ABI}.apk"
   ls -la "${DIST}"
+  if [[ "${TT_SAVE_CACHE:-false}" == "true" ]]; then
+    # Saved as an artifact so the next build only recompiles what changed.
+    echo "Packing out/ as a cache for future builds"
+    rm -f "${CHANGED_LIST}"
+    mkdir -p "${TT_ROOT}/cache"
+    tar -C "${SRC}" -cf - "${OUT_REL}" | zstd -q -T0 -3 -o "${TT_ROOT}/cache/out.tar.zst"
+    ls -la "${TT_ROOT}/cache"
+  fi
   output "done=true"
   exit 0
 fi

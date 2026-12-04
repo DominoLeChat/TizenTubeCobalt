@@ -63,6 +63,26 @@ runs:
         TT_REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
       run: bash "${GITHUB_WORKSPACE}/.github/tizentube/sync.sh"
 
+    - name: Find a cached build
+      id: cache
+      if: inputs.previous_stage == ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TT_PLATFORM: ${{ inputs.platform }}
+        TT_BUILD_TYPE: ${{ inputs.build_type }}
+        TT_SHA: ${{ inputs.ref_sha }}
+      run: bash "${GITHUB_WORKSPACE}/.github/tizentube/find_cache.sh"
+
+    - name: Download cached build
+      if: steps.cache.outputs.name != ''
+      uses: actions/download-artifact@v4
+      with:
+        name: ${{ steps.cache.outputs.name }}
+        run-id: ${{ steps.cache.outputs.run_id }}
+        github-token: ${{ github.token }}
+        path: /home/runner/tt/prev
+
     - name: Download previous stage
       if: inputs.previous_stage != ''
       uses: actions/download-artifact@v4
@@ -80,6 +100,8 @@ runs:
         TT_LAST_STAGE: ${{ inputs.last_stage }}
         TT_JOB_BUDGET_MIN: ${{ inputs.job_budget_minutes }}
         TT_KEYSTORE_BASE64: ${{ inputs.keystore_base64 }}
+        # Never save caches from pull requests opened from forks.
+        TT_SAVE_CACHE: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
       run: bash "${GITHUB_WORKSPACE}/.github/tizentube/build.sh"
 
     - name: Upload out/ for the next stage
@@ -103,3 +125,14 @@ runs:
         retention-days: 30
         overwrite: true
         if-no-files-found: error
+
+    - name: Save build cache for future runs
+      if: steps.build.outputs.done == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: tt-cache-${{ inputs.platform }}-${{ inputs.build_type }}-${{ inputs.ref_sha }}
+        path: /home/runner/tt/cache/out.tar.zst
+        compression-level: 0
+        retention-days: 30
+        overwrite: true
+        if-no-files-found: ignore

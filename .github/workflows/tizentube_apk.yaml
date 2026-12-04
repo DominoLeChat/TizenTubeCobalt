@@ -7,6 +7,10 @@
 # - Manual run (Actions > TizenTube APK > Run workflow): choose the build type
 #   and platforms; set "release_tag" to publish a pre-release.
 #
+# After a first full build (long: the full Chromium/Cobalt tree is compiled on
+# 4 cores), each build saves its out/ directory as an artifact and the next
+# build of the same platform only recompiles the files changed since then.
+#
 # Optional repository secret TIZENTUBE_KEYSTORE_BASE64: base64 of a keystore
 # with alias "androiddebugkey" and password "android" (what
 # cobalt/android/BUILD.gn expects). Without it every build is signed with a
@@ -38,12 +42,16 @@ on:
         type: string
         default: ''
 
+# A newer push waits for the running build instead of cancelling it: the
+# running build will save a cache that makes the next one incremental.
 concurrency:
   group: tizentube-apk-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
+  # Needed to find and download the build cache of earlier runs.
+  actions: read
 
 jobs:
   setup:

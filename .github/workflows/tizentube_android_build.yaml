@@ -25,6 +25,8 @@ on:
 
 permissions:
   contents: read
+  # Needed to find and download the build cache of earlier runs.
+  actions: read
 
 jobs:
   stage1:
