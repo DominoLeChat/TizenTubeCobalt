@@ -244,10 +244,19 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
         auto video_renderer_sink = video_decoder_impl->GetSink();
         auto media_time_provider = audio_renderer.value().get();
 
+        // VSP adjustment holds video frames until the audio write head
+        // reaches them, but AudioRendererPassthrough::GetAudioWriteHead() is
+        // a stub returning 0. When the web app turns on
+        // Media.EnableVideoRendererVspAdjustment through H5vcc settings, every
+        // frame after preroll is held forever with AC-3/E-AC-3 passthrough:
+        // black or frozen video while the audio keeps playing. Upstream
+        // tracks this in youtube/cobalt#12723.
+        constexpr bool kAllowVspAdjustment = false;
         video_renderer = std::make_unique<VideoRendererImpl>(
             creation_parameters.job_queue(), std::move(video_decoder_impl),
             media_time_provider, std::move(video_render_algorithm),
-            video_renderer_sink, creation_parameters.experimental_features());
+            video_renderer_sink, creation_parameters.experimental_features(),
+            kAllowVspAdjustment);
       } else {
         return Failure("Failed to create video decoder: " +
                        video_decoder.error());
