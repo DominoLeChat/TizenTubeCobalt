@@ -73,5 +73,25 @@ TEST(TizenTubeDebugStatsTest, ReportsMediaStateAndResetsLevels) {
   TizenTubeDebugStats::SetEnabled(false);
 }
 
+TEST(TizenTubeDebugStatsTest, ReportsPictureVsSoundOffset) {
+  TizenTubeDebugStats::SetEnabled(true);
+  TizenTubeDebugStats::ToJson("");  // Starts a new interval.
+  // On time, 2 ms early, then 12 ms late.
+  TizenTubeDebugStats::ReportVideoFrameRelease(1'000'000, 1'000'000);
+  TizenTubeDebugStats::ReportVideoFrameRelease(2'000'000, 0);
+  TizenTubeDebugStats::ReportVideoFrameRelease(0, 12'000'000);
+
+  std::string json = TizenTubeDebugStats::ToJson("");
+  EXPECT_TRUE(Contains(json, "\"syncFrames\":3"));
+  EXPECT_TRUE(Contains(json, "\"avOffsetMs\":3.3"));
+  EXPECT_TRUE(Contains(json, "\"avWorstMs\":12.0"));
+  EXPECT_TRUE(Contains(json, "\"avLateFrames\":1"));
+
+  json = TizenTubeDebugStats::ToJson("");
+  EXPECT_TRUE(Contains(json, "\"syncFrames\":0"));
+  EXPECT_FALSE(Contains(json, "avOffsetMs"));
+  TizenTubeDebugStats::SetEnabled(false);
+}
+
 }  // namespace
 }  // namespace starboard
