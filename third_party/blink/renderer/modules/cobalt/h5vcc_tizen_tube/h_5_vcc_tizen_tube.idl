@@ -30,4 +30,7 @@ interface H5vccTizenTube {
   [CallWith=ScriptState, RaisesException]
   boolean HasSystemFeature(DOMString feature_name);
   void ShowAlertDialog(DOMString title, DOMString message);
+  // Audio enhancement of decoded (PCM) audio. Each level goes from 0 to 100.
+  void SetAudioEnhancement(boolean enabled, long bass, long clarity,
+                           long trebleRestoration, long stereoWidth);
 };

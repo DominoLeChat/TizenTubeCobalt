@@ -182,6 +182,7 @@
 #include "third_party/blink/renderer/core/dom/slot_assignment_recalc_forbidden_scope.h"
 #include "third_party/blink/renderer/core/dom/static_node_list.h"
 #include "third_party/blink/renderer/core/dom/text_diff_range.h"
+#include "third_party/blink/renderer/core/dom/tizentube_audio_settings_script.h"
 #include "third_party/blink/renderer/core/dom/transform_source.h"
 #include "third_party/blink/renderer/core/dom/tree_walker.h"
 #include "third_party/blink/renderer/core/dom/visited_link_state.h"
@@ -4024,6 +4025,13 @@ void Document::ImplicitClose() {
     }
 
     if (script_container) {
+      // "Amélioration du son" settings entry and audio enhancement bridge.
+      // Must run before the userscript, see the header.
+      auto* audio_settings_script = CreateRawElement(html_names::kScriptTag);
+      audio_settings_script->setTextContent(
+          String::FromUTF8(kTizenTubeAudioSettingsScript));
+      script_container->appendChild(audio_settings_script);
+
       // Point the userscript's built-in updater, which queries
       // api.github.com/repos/reisxd/TizenTubeCobalt/releases, at the releases of
       // this build's repository instead. Must run before the userscript.

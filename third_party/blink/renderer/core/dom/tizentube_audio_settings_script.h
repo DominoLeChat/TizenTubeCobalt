@@ -1,0 +1,221 @@
+// Copyright 2026 The TizenTube Cobalt Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#ifndef THIRD_PARTY_BLINK_RENDERER_CORE_DOM_TIZENTUBE_AUDIO_SETTINGS_SCRIPT_H_
+#define THIRD_PARTY_BLINK_RENDERER_CORE_DOM_TIZENTUBE_AUDIO_SETTINGS_SCRIPT_H_
+
+namespace blink {
+
+// Adds an "Amélioration du son" entry to the YouTube settings page, right
+// below the "TizenTube Settings" entry, and forwards the chosen values to
+// h5vcc.tizentube.SetAudioEnhancement() (see
+// starboard/shared/starboard/player/filter/audio_enhancer.h).
+//
+// It reuses the TizenTube userscript's own menus: the entry opens an
+// OPTIONS_SHOW custom action, which the userscript renders as a popup and
+// whose choices it stores in its configuration (localStorage
+// "ytaf-configuration"). The values are read back from there, so they persist
+// across launches.
+//
+// Must run before the userscript: the JSON.parse() wrapper installed here then
+// runs first, so the userscript's own entry, which it unshift()s into the
+// settings page, ends up just above this one.
+inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
+  'use strict';
+  if (window.__ttcAudioSettings) return;
+  window.__ttcAudioSettings = true;
+
+  // Captured before anything wraps it, so that reading the configuration
+  // doesn't go through the userscript's JSON.parse() hooks.
+  var nativeParse = JSON.parse;
+  var CONFIG_KEY = 'ytaf-configuration';
+  var KEYS = {
+    enabled: 'ttcAudioEnabled',
+    bass: 'ttcAudioBass',
+    clarity: 'ttcAudioClarity',
+    treble: 'ttcAudioTreble',
+    width: 'ttcAudioWidth'
+  };
+  var DEFAULTS = {
+    ttcAudioEnabled: false,
+    ttcAudioBass: 50,
+    ttcAudioClarity: 50,
+    ttcAudioTreble: 50,
+    ttcAudioWidth: 0
+  };
+
+  function readConfig() {
+    try {
+      var config = nativeParse(window.localStorage[CONFIG_KEY]);
+      return config && typeof config === 'object' ? config : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Give the levels a default, so that the menus show a selected value and
+  // switching the enhancement on does something right away.
+  (function seedDefaults() {
+    var config = readConfig() || {};
+    var changed = false;
+    for (var key in DEFAULTS) {
+      if (config[key] === undefined) {
+        config[key] = DEFAULTS[key];
+        changed = true;
+      }
+    }
+    if (changed) {
+      try {
+        window.localStorage[CONFIG_KEY] = JSON.stringify(config);
+      } catch (e) {}
+    }
+  })();
+
+  function level(config, key) {
+    var value = Number(config[key]);
+    if (!isFinite(value)) value = DEFAULTS[key];
+    return Math.max(0, Math.min(100, Math.round(value)));
+  }
+
+  var lastRaw = null;
+  var lastApplied = null;
+  function applySettings() {
+    var raw = window.localStorage[CONFIG_KEY];
+    if (raw === lastRaw && lastApplied !== null) return;
+    lastRaw = raw;
+    var config = readConfig() || DEFAULTS;
+    var settings = [
+      config[KEYS.enabled] === true,
+      level(config, KEYS.bass),
+      level(config, KEYS.clarity),
+      level(config, KEYS.treble),
+      level(config, KEYS.width)
+    ];
+    var signature = settings.join(',');
+    if (signature === lastApplied) return;
+    var bridge = window.h5vcc && window.h5vcc.tizentube;
+    if (!bridge || typeof bridge.SetAudioEnhancement !== 'function') return;
+    try {
+      bridge.SetAudioEnhancement(settings[0], settings[1], settings[2],
+                                 settings[3], settings[4]);
+      lastApplied = signature;
+    } catch (e) {
+      console.warn('TizenTube audio enhancement:', e);
+    }
+  }
+  applySettings();
+  // The userscript writes its configuration to localStorage when a choice is
+  // made in its menus; pick changes up from there.
+  setInterval(applySettings, 1000);
+
+  function levelMenu(header, key, subtitle) {
+    var options = [];
+    var steps = [0, 25, 50, 75, 100];
+    for (var i = 0; i < steps.length; i++) {
+      options.push({
+        name: steps[i] === 0 ? 'Désactivé' : steps[i] + ' %',
+        key: key,
+        value: steps[i]
+      });
+    }
+    return {
+      name: header,
+      subtitle: subtitle,
+      value: null,
+      menuId: 'ttc-audio-' + key,
+      menuHeader: header,
+      options: options
+    };
+  }
+
+  function audioMenu() {
+    return {
+      customAction: {
+        action: 'OPTIONS_SHOW',
+        parameters: {
+          options: [
+            {
+              name: 'Activer l\'amélioration du son',
+              subtitle: 'Sans effet en passthrough Dolby (AC-3/E-AC-3)',
+              value: KEYS.enabled
+            },
+            levelMenu('Basses', KEYS.bass, 'Renforce le grave, jusqu\'à +9 dB'),
+            levelMenu('Clarté', KEYS.clarity,
+                      'Fait ressortir voix et instruments, jusqu\'à +5 dB'),
+            levelMenu('Restauration des aigus', KEYS.treble,
+                      'Recrée les aigus coupés par la compression'),
+            levelMenu('Largeur stéréo', KEYS.width,
+                      'Élargit la scène sonore (stéréo uniquement)')
+          ],
+          selectedIndex: 0,
+          update: false,
+          menuId: 'ttc-audio-settings',
+          menuHeader: 'Amélioration du son'
+        }
+      }
+    };
+  }
+
+  function audioCategory() {
+    var title = 'Amélioration du son';
+    return {
+      settingCategoryCollectionRenderer: {
+        categoryId: 'tizentube_audio_category',
+        focused: false,
+        trackingParams: 'null',
+        items: [{
+          settingActionRenderer: {
+            title: {runs: [{text: title}]},
+            summary: {runs: [{text: 'Basses, clarté, aigus et largeur stéréo'}]},
+            actionLabel: {runs: [{text: title}]},
+            serviceEndpoint: audioMenu(),
+            itemId: 'tizentube_audio_open_action',
+            trackingParams: 'null',
+            thumbnail: {thumbnails: [
+              {url: 'https://www.gstatic.com/ytlr/img/parent_code.png'}]}
+          }
+        }]
+      }
+    };
+  }
+
+  function isSettingsPage(response) {
+    if (!response || typeof response !== 'object' ||
+        !Array.isArray(response.items) || !response.title ||
+        !response.title.runs) {
+      return false;
+    }
+    var hasCategory = false;
+    for (var i = 0; i < response.items.length; i++) {
+      var category = response.items[i] &&
+                     response.items[i].settingCategoryCollectionRenderer;
+      if (!category) continue;
+      if (category.categoryId === 'tizentube_audio_category') return false;
+      hasCategory = true;
+    }
+    return hasCategory;
+  }
+
+  JSON.parse = function() {
+    var result = nativeParse.apply(this, arguments);
+    try {
+      if (isSettingsPage(result)) result.items.unshift(audioCategory());
+    } catch (e) {}
+    return result;
+  };
+})();)JS";
+
+}  // namespace blink
+
+#endif  // THIRD_PARTY_BLINK_RENDERER_CORE_DOM_TIZENTUBE_AUDIO_SETTINGS_SCRIPT_H_

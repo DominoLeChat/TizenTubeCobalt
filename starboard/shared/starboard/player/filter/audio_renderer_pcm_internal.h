@@ -32,6 +32,7 @@
 #include "starboard/shared/starboard/media/media_util.h"
 #include "starboard/shared/starboard/player/decoded_audio_internal.h"
 #include "starboard/shared/starboard/player/filter/audio_decoder_internal.h"
+#include "starboard/shared/starboard/player/filter/audio_enhancer.h"
 #include "starboard/shared/starboard/player/filter/audio_frame_tracker.h"
 #include "starboard/shared/starboard/player/filter/audio_renderer_internal.h"
 #include "starboard/shared/starboard/player/filter/audio_renderer_sink.h"
@@ -164,6 +165,9 @@ class AudioRendererPcm : public AudioRenderer,
   const int bytes_per_frame_;
 
   std::unique_ptr<AudioResampler> resampler_;
+  // TizenTube audio enhancement (bass, clarity, treble restoration, stereo
+  // width). Created with the resampler, at the sink's sample rate.
+  std::unique_ptr<AudioEnhancer> audio_enhancer_;
   std::optional<int> decoder_sample_rate_;
   AudioTimeStretcher time_stretcher_;
 

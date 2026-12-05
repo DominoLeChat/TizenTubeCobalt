@@ -256,6 +256,7 @@ void AudioRendererPcm::Seek(int64_t seek_to_time) {
       resampler_.reset();
       time_stretcher_.FlushBuffers();
     }
+    audio_enhancer_.reset();
 
     total_frames_sent_to_sink_ = 0;
     total_frames_consumed_by_sink_ = 0;
@@ -592,6 +593,8 @@ void AudioRendererPcm::OnFirstOutput(
   } else {
     resampler_.reset(new IdentityAudioResampler);
   }
+  audio_enhancer_ =
+      std::make_unique<AudioEnhancer>(channels_, destination_sample_rate);
 
   audio_renderer_sink_->Start(
       seeking_to_time_, channels_, destination_sample_rate, sink_sample_type_,
@@ -698,6 +701,10 @@ void AudioRendererPcm::ProcessAudioData() {
       if (resampled_audio->sample_type() != kSbMediaAudioSampleTypeFloat32) {
         resampled_audio =
             resampled_audio->SwitchFormatTo(kSbMediaAudioSampleTypeFloat32);
+      }
+      if (audio_enhancer_ && resampled_audio->channels() == channels_) {
+        audio_enhancer_->Process(resampled_audio->data_as_float32(),
+                                 resampled_audio->frames());
       }
       time_stretcher_.EnqueueBuffer(std::move(*resampled_audio));
     }
