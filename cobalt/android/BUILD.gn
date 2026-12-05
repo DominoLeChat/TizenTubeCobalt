@@ -5,6 +5,15 @@ import("//cobalt/build/configs/cobalt.gni")
 import("//third_party/icu/config.gni")
 import("//third_party/jni_zero/jni_zero.gni")
 
+declare_args() {
+  # TizenTube app version. The in-app updater compares the latest GitHub
+  # release tag (without the leading "v") with version_name, so release builds
+  # set these from the tag (see .github/workflows/tizentube_apk.yaml).
+  # version_code must grow with every release for Android to accept the update.
+  tizentube_version_name = "2.0.3"
+  tizentube_version_code = "203"
+}
+
 java_cpp_template("cobalt_build_info_srcjar") {
   sources = [ "apk/app/src/main/java/dev/cobalt/coat/CobaltBuildInfo.tmpl" ]
   defines = []
@@ -368,8 +377,8 @@ android_apk("cobalt_apk") {
   shared_libraries = [ ":libchrobalt" ]
   srcjar_deps = [ ":libchrobalt__jni_registration" ]
   include_size_info = is_official_build
-  version_code = "203"
-  version_name = "2.0.3"
+  version_code = tizentube_version_code
+  version_name = tizentube_version_name
   keystore_path = "../../../../.android/debug.keystore"
   keystore_name = "androiddebugkey"
   keystore_password = "android"

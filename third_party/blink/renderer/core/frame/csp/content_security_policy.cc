@@ -29,6 +29,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <string_view>
 #include <utility>
 
 #include "base/containers/contains.h"
@@ -903,17 +904,19 @@ bool ContentSecurityPolicy::AllowFromSource(
 
   CSPCheckResult result = CSPCheckResult::Allowed();
 
-  // Add an allow list array
-  const Vector<std::string> kAllowList = {
-      "cdn.jsdelivr.net",
-      "api.github.com",
-      "sponsor.ajay.app",
-      "dearrow-thumb.ajay.app",
-      "tizentube.app"
-  };
-
-  if (kAllowList.Contains(url.Host().Utf8())) {
-    return true;
+  // TizenTube: hosts the userscript needs to reach regardless of the page's
+  // CSP. Only secure (https) URLs are allowed through, and the list is a
+  // constant array instead of a Vector rebuilt on every resource load.
+  static constexpr std::string_view kTizenTubeCspAllowList[] = {
+      "cdn.jsdelivr.net", "api.github.com", "sponsor.ajay.app",
+      "dearrow-thumb.ajay.app", "tizentube.app"};
+  if (url.ProtocolIs("https")) {
+    const std::string host = url.Host().Utf8();
+    for (std::string_view allowed : kTizenTubeCspAllowList) {
+      if (host == allowed) {
+        return true;
+      }
+    }
   }
 
   for (const auto& policy : policies_) {

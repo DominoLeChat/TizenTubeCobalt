@@ -1,8 +1,9 @@
 name: Autoroll Main
 
 on:
-  schedule:
-#    - cron: '0 * * * *' # Hourly.
+  # Hourly schedule disabled in this fork:
+  # schedule:
+  #   - cron: '0 * * * *' # Hourly.
   workflow_dispatch:
     inputs:
       max_commits:

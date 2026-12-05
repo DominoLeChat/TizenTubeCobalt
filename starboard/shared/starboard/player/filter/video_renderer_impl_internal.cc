@@ -44,7 +44,8 @@ VideoRendererImpl::VideoRendererImpl(
     MediaTimeProvider* media_time_provider,
     std::unique_ptr<VideoRenderAlgorithm> algorithm,
     scoped_refptr<VideoRendererSink> sink,
-    const ExperimentalFeatures& experimental_features)
+    const ExperimentalFeatures& experimental_features,
+    bool allow_vsp_adjustment)
     : JobOwner(job_queue),
       media_time_provider_(media_time_provider),
       algorithm_(std::move(algorithm)),
@@ -54,8 +55,10 @@ VideoRendererImpl::VideoRendererImpl(
           experimental_features.Get(kMediaVideoRendererMinInputBuffers)),
       min_decoded_frames_(
           experimental_features.Get(kMediaVideoRendererMinDecodedFrames)),
-      enable_video_renderer_vsp_adjustment_(experimental_features.GetBool(
-          kMediaEnableVideoRendererVspAdjustment)),
+      enable_video_renderer_vsp_adjustment_(
+          allow_vsp_adjustment &&
+          experimental_features.GetBool(
+              kMediaEnableVideoRendererVspAdjustment)),
       enable_trivial_optimizations_(
           experimental_features.GetBool(kMediaEnableTrivialOptimizations)) {
   SB_CHECK(decoder_);

@@ -32,6 +32,8 @@
 #include <algorithm>
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/auto_reset.h"
@@ -331,6 +333,7 @@
 #include "third_party/blink/renderer/core/resize_observer/resize_observer_entry.h"
 #include "third_party/blink/renderer/core/resize_observer/resize_observer_size.h"
 #include "third_party/blink/renderer/core/sanitizer/sanitizer_api.h"
+#include "third_party/blink/renderer/core/script/classic_script.h"
 #include "third_party/blink/renderer/core/script/detect_javascript_frameworks.h"
 #include "third_party/blink/renderer/core/script/script_runner.h"
 #include "third_party/blink/renderer/core/scroll/scrollbar_theme.h"
@@ -4011,7 +4014,10 @@ void Document::ImplicitClose() {
   load_event_progress_ = kLoadEventInProgress;
 
   // TizenTube userscript injection.
-  if (IsA<HTMLDocument>(this)) {
+  // Only inject into the top-level document: injecting into every iframe made
+  // the userscript run several times per page (in ad/embed frames too) and
+  // could show the "JSDelivr is not reachable" dialog once per frame.
+  if (IsA<HTMLDocument>(this) && GetFrame() && GetFrame()->IsMainFrame()) {
     Element* script_container = head();
 
     if (!script_container) {
@@ -4019,6 +4025,59 @@ void Document::ImplicitClose() {
     }
 
     if (script_container) {
+      // Point the userscript's built-in updater, which queries
+      // api.github.com/repos/reisxd/TizenTubeCobalt/releases, at the releases of
+      // this build's repository instead. Must run before the userscript.
+      static constexpr char kTizenTubeUpstreamRepo[] = "reisxd/TizenTubeCobalt";
+      static constexpr char kTizenTubeReleaseRepo[] = "DominoLeChat/TizenTubeCobalt";
+      // Run in the main world rather than as an inline <script>: YouTube's
+      // Content Security Policy blocks inline scripts without a nonce, so an
+      // injected inline <script> element never runs.
+      LocalDOMWindow* window = GetFrame()->DomWindow();
+      if (window &&
+          std::string_view(kTizenTubeReleaseRepo) != kTizenTubeUpstreamRepo) {
+        std::string updater_patch =
+            std::string(R"((function() {
+  const from = 'api.github.com/repos/)") + kTizenTubeUpstreamRepo +
+            R"(/';
+  const to = 'api.github.com/repos/)" + kTizenTubeReleaseRepo + R"(/';
+  const originalFetch = window.fetch;
+  window.fetch = function(input, init) {
+    if (typeof input !== 'string' || input.indexOf(from) === -1) {
+      return originalFetch.call(this, input, init);
+    }
+    input = input.replace(from, to);
+    return originalFetch.call(this, input, init).then(function(response) {
+      // A fork with no published release yet answers 404 here. Report the
+      // running version as the latest one instead of a failed update check.
+      if (response.status !== 404 || input.indexOf('/releases/latest') === -1) {
+        return response;
+      }
+      let version = '';
+      try {
+        version = window.h5vcc.tizentube.GetVersion();
+      } catch (e) {}
+      return new Response(JSON.stringify({
+        tag_name: 'v' + version,
+        published_at: new Date().toISOString(),
+        body: '',
+        // The updater looks up its asset before comparing versions, so the
+        // placeholder needs one asset per architecture.
+        assets: ['arm64.apk', 'arm.apk'].map(function(name) {
+          return {
+            name: 'TizenTubeCobalt-v' + version + '-' + name,
+            browser_download_url: 'https://github.com/' + to.split('/')[2] +
+                '/' + to.split('/')[3] + '/releases'
+          };
+        })
+      }), {status: 200, headers: {'Content-Type': 'application/json'}});
+    });
+  };
+})();)";
+        ClassicScript::CreateUnspecifiedScript(String::FromUTF8(updater_patch))
+            ->RunScript(window);
+      }
+
       auto* script = CreateRawElement(html_names::kScriptTag);
 
       double epoch_time = base::Time::Now().InMillisecondsFSinceUnixEpochIgnoringNull();
@@ -4031,7 +4090,6 @@ void Document::ImplicitClose() {
       script_container->appendChild(script);
 
       // Request to cdn.jsdelivr.net with HEAD method to see if JSDelivr is reachable.
-      auto* request_script = CreateRawElement(html_names::kScriptTag);
       // Use a small script to check if the JSDelivr is reachable.
       std::string check_script = R"(
       const errMsg = 'JSDelivr is not reachable, TizenTube userscript will not be loaded. This can happen due to network issues (such as your DNS server not resolving cdn.jsdelivr.net) or if your ISP is blocking access to JSDelivr.';
@@ -4046,8 +4104,10 @@ void Document::ImplicitClose() {
             h5vcc.tizentube.ShowAlertDialog('Error', errMsg);
           });
       )";
-      request_script->setTextContent(AtomicString(check_script.c_str()));
-      script_container->appendChild(request_script);
+      if (window) {
+        ClassicScript::CreateUnspecifiedScript(String::FromUTF8(check_script))
+            ->RunScript(window);
+      }
     }
   }
 

@@ -1,0 +1,186 @@
+# Reusable workflow: builds the TizenTube Cobalt APK for one platform on
+# GitHub-hosted runners. The build is split into up to 5 chained stages of
+# ~6 hours (the per-job limit); each stage resumes from the previous one's
+# out/ directory. Stages after the one that finishes are skipped.
+name: TizenTube Android build
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: Cobalt platform (android-arm or android-arm64).
+        type: string
+        required: true
+      build_type:
+        description: Cobalt build type (devel, qa or gold).
+        type: string
+        required: true
+      ref_sha:
+        description: Commit to build.
+        type: string
+        required: true
+      version_name:
+        description: App version name (empty keeps the one in BUILD.gn).
+        type: string
+        default: ''
+      version_code:
+        description: App version code (empty keeps the one in BUILD.gn).
+        type: string
+        default: ''
+    secrets:
+      keystore_base64:
+        required: false
+
+permissions:
+  contents: read
+  # Needed to find and download the build cache of earlier runs.
+  actions: read
+
+jobs:
+  stage1:
+    name: ${{ inputs.platform }} (stage 1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - name: Checkout CI scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref_sha }}
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: .github
+      - name: Build stage 1
+        id: stage
+        uses: ./.github/actions/tizentube_build_stage
+        with:
+          platform: ${{ inputs.platform }}
+          build_type: ${{ inputs.build_type }}
+          ref_sha: ${{ inputs.ref_sha }}
+          stage: '1'
+          previous_stage: ''
+          last_stage: 'false'
+          version_name: ${{ inputs.version_name }}
+          version_code: ${{ inputs.version_code }}
+          keystore_base64: ${{ secrets.keystore_base64 }}
+
+  stage2:
+    name: ${{ inputs.platform }} (stage 2)
+    needs: stage1
+    if: needs.stage1.outputs.done == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - name: Checkout CI scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref_sha }}
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: .github
+      - name: Build stage 2
+        id: stage
+        uses: ./.github/actions/tizentube_build_stage
+        with:
+          platform: ${{ inputs.platform }}
+          build_type: ${{ inputs.build_type }}
+          ref_sha: ${{ inputs.ref_sha }}
+          stage: '2'
+          previous_stage: '1'
+          last_stage: 'false'
+          version_name: ${{ inputs.version_name }}
+          version_code: ${{ inputs.version_code }}
+          keystore_base64: ${{ secrets.keystore_base64 }}
+
+  stage3:
+    name: ${{ inputs.platform }} (stage 3)
+    needs: stage2
+    if: needs.stage2.outputs.done == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - name: Checkout CI scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref_sha }}
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: .github
+      - name: Build stage 3
+        id: stage
+        uses: ./.github/actions/tizentube_build_stage
+        with:
+          platform: ${{ inputs.platform }}
+          build_type: ${{ inputs.build_type }}
+          ref_sha: ${{ inputs.ref_sha }}
+          stage: '3'
+          previous_stage: '2'
+          last_stage: 'false'
+          version_name: ${{ inputs.version_name }}
+          version_code: ${{ inputs.version_code }}
+          keystore_base64: ${{ secrets.keystore_base64 }}
+
+  stage4:
+    name: ${{ inputs.platform }} (stage 4)
+    needs: stage3
+    if: needs.stage3.outputs.done == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - name: Checkout CI scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref_sha }}
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: .github
+      - name: Build stage 4
+        id: stage
+        uses: ./.github/actions/tizentube_build_stage
+        with:
+          platform: ${{ inputs.platform }}
+          build_type: ${{ inputs.build_type }}
+          ref_sha: ${{ inputs.ref_sha }}
+          stage: '4'
+          previous_stage: '3'
+          last_stage: 'false'
+          version_name: ${{ inputs.version_name }}
+          version_code: ${{ inputs.version_code }}
+          keystore_base64: ${{ secrets.keystore_base64 }}
+
+  stage5:
+    name: ${{ inputs.platform }} (stage 5)
+    needs: stage4
+    if: needs.stage4.outputs.done == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - name: Checkout CI scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref_sha }}
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: .github
+      - name: Build stage 5
+        id: stage
+        uses: ./.github/actions/tizentube_build_stage
+        with:
+          platform: ${{ inputs.platform }}
+          build_type: ${{ inputs.build_type }}
+          ref_sha: ${{ inputs.ref_sha }}
+          stage: '5'
+          previous_stage: '4'
+          last_stage: 'true'
+          version_name: ${{ inputs.version_name }}
+          version_code: ${{ inputs.version_code }}
+          keystore_base64: ${{ secrets.keystore_base64 }}
