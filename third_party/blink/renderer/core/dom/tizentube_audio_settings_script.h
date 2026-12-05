@@ -45,14 +45,16 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     bass: 'ttcAudioBass',
     clarity: 'ttcAudioClarity',
     treble: 'ttcAudioTreble',
-    width: 'ttcAudioWidth'
+    width: 'ttcAudioWidth',
+    bestStream: 'ttcBestAudioStream'
   };
   var DEFAULTS = {
     ttcAudioEnabled: false,
     ttcAudioBass: 50,
     ttcAudioClarity: 50,
     ttcAudioTreble: 50,
-    ttcAudioWidth: 0
+    ttcAudioWidth: 0,
+    ttcBestAudioStream: true
   };
 
   function readConfig() {
@@ -145,6 +147,11 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
         action: 'OPTIONS_SHOW',
         parameters: {
           options: [
+            {
+              name: 'Toujours le meilleur flux audio',
+              subtitle: 'Écarte les flux audio de plus faible débit',
+              value: KEYS.bestStream
+            },
             {
               name: 'Activer l\'amélioration du son',
               subtitle: 'Sans effet en passthrough Dolby (AC-3/E-AC-3)',
@@ -278,10 +285,78 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     }, 500);
   })();
 
+  // Best audio stream: in a player response, keep only the highest-bitrate
+  // AAC/Opus stream of each audio track, so the player can't settle for a
+  // lower one (e.g. Opus 251 when a 256 kb/s Premium stream, itag 141 or 774,
+  // is offered). Non-DRC ("stable volume" off) streams are preferred. Other
+  // codecs (AC-3/E-AC-3 surround) and video streams are left alone.
+  function isAudio(format) {
+    return format && typeof format.mimeType === 'string' &&
+           format.mimeType.indexOf('audio/') === 0;
+  }
+  function describe(format) {
+    return format.itag + ' ' + format.mimeType.replace(/^audio\//, '')
+               .replace(/; codecs="(.*)"/, ' $1') + ' ' +
+           Math.round((format.averageBitrate || format.bitrate || 0) / 1000) +
+           'k' + (format.isDrc ? ' drc' : '') +
+           (format.audioTrack ? ' [' + format.audioTrack.id + ']' : '');
+  }
+  function isSupported(format) {
+    try {
+      return !window.MediaSource || !MediaSource.isTypeSupported ||
+             MediaSource.isTypeSupported(format.mimeType);
+    } catch (e) {
+      return true;
+    }
+  }
+  function keepBestAudio(streamingData) {
+    var config = readConfig() || DEFAULTS;
+    if (config[KEYS.bestStream] === false) return;
+    var formats = streamingData.adaptiveFormats;
+    var groups = {};
+    var audio = [];
+    for (var i = 0; i < formats.length; i++) {
+      var format = formats[i];
+      if (!isAudio(format)) continue;
+      audio.push(format);
+      if (!/opus|mp4a/.test(format.mimeType) || !isSupported(format)) continue;
+      var track = (format.audioTrack && format.audioTrack.id) || '';
+      (groups[track] = groups[track] || []).push(format);
+    }
+    if (audio.length === 0) return;
+    var removed = [];
+    for (var track in groups) {
+      var group = groups[track];
+      var pool = group.filter(function(f) { return !f.isDrc; });
+      if (pool.length === 0) pool = group;
+      var best = pool[0];
+      for (var j = 1; j < pool.length; j++) {
+        var rate = pool[j].averageBitrate || pool[j].bitrate || 0;
+        if (rate > (best.averageBitrate || best.bitrate || 0)) best = pool[j];
+      }
+      for (var k = 0; k < group.length; k++) {
+        if (group[k] !== best) removed.push(group[k]);
+      }
+    }
+    console.info('[TizenTube audio] streams offered: ' +
+                 audio.map(describe).join(', '));
+    if (removed.length === 0) return;
+    streamingData.adaptiveFormats = formats.filter(function(f) {
+      return removed.indexOf(f) === -1;
+    });
+    console.info('[TizenTube audio] kept: ' +
+                 streamingData.adaptiveFormats.filter(isAudio).map(describe)
+                     .join(', '));
+  }
+
   JSON.parse = function() {
     var result = nativeParse.apply(this, arguments);
     try {
       if (isSettingsPage(result)) result.items.unshift(audioCategory());
+      if (result && result.streamingData &&
+          Array.isArray(result.streamingData.adaptiveFormats)) {
+        keepBestAudio(result.streamingData);
+      }
     } catch (e) {}
     return result;
   };
