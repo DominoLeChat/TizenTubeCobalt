@@ -51,17 +51,25 @@ name=$(echo "${best}" | awk '{print $4}')
 echo "Found ${name} from run ${run_id} (commit ${cached_sha})"
 
 if [[ "${cached_sha}" != "${TT_SHA}" ]]; then
-  # The compare API lists at most 3000 files; DEPS changes mean third-party
+  # The cached build may come from another branch. A three-dot compare only
+  # lists the changes on its head side since the merge base, so compare both
+  # ways: every file that differs between the two commits is then listed,
+  # including files only the other branch added or modified (otherwise their
+  # stale objects would be linked in, or ninja would look for missing files).
+  # The compare API lists at most 300 files; DEPS changes mean third-party
   # code moved too, which mtimes cannot capture: rebuild from scratch then.
-  compare=$(gh api "repos/${REPO}/compare/${cached_sha}...${TT_SHA}" 2>/dev/null) \
-    || none "cannot compare ${cached_sha} with ${TT_SHA}"
-  nfiles=$(echo "${compare}" | jq '.files | length')
-  if (( nfiles >= 300 )); then
-    # The compare endpoint truncates the file list at 300 entries per page.
-    none "too many changed files (${nfiles}+)"
-  fi
-  echo "${compare}" | jq -r '.files[] | .filename, (.previous_filename // empty)' \
-    | sort -u > "${TT_ROOT}/changed_files.txt"
+  : > "${TT_ROOT}/changed_files.txt"
+  for range in "${cached_sha}...${TT_SHA}" "${TT_SHA}...${cached_sha}"; do
+    compare=$(gh api "repos/${REPO}/compare/${range}" 2>/dev/null) \
+      || none "cannot compare ${range}"
+    nfiles=$(echo "${compare}" | jq '.files | length')
+    if (( nfiles >= 300 )); then
+      none "too many changed files in ${range} (${nfiles}+)"
+    fi
+    echo "${compare}" | jq -r '.files[] | .filename, (.previous_filename // empty)' \
+      >> "${TT_ROOT}/changed_files.txt"
+  done
+  sort -u -o "${TT_ROOT}/changed_files.txt" "${TT_ROOT}/changed_files.txt"
   if grep -qx 'DEPS' "${TT_ROOT}/changed_files.txt"; then
     none "DEPS changed"
   fi
