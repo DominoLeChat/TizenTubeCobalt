@@ -4026,12 +4026,14 @@ void Document::ImplicitClose() {
     }
 
     if (script_container) {
+      // The helper scripts below run in the main world rather than as inline
+      // <script> elements: YouTube's Content Security Policy blocks inline
+      // scripts without a nonce, so an injected inline <script> never runs.
+      LocalDOMWindow* window = GetFrame()->DomWindow();
+
       // "Amélioration du son" settings entry and audio enhancement bridge.
-      // Must run before the userscript, see the header. Run directly in the
-      // main world rather than as an inline <script> element: YouTube's
-      // Content Security Policy blocks inline scripts that carry no nonce, so
-      // an injected inline <script> never runs.
-      if (LocalDOMWindow* window = GetFrame()->DomWindow()) {
+      // Must run before the userscript, see the header.
+      if (window) {
         ClassicScript::CreateUnspecifiedScript(
             String::FromUTF8(kTizenTubeAudioSettingsScript))
             ->RunScript(window);
@@ -4042,10 +4044,6 @@ void Document::ImplicitClose() {
       // this build's repository instead. Must run before the userscript.
       static constexpr char kTizenTubeUpstreamRepo[] = "reisxd/TizenTubeCobalt";
       static constexpr char kTizenTubeReleaseRepo[] = "DominoLeChat/TizenTubeCobalt";
-      // Run in the main world rather than as an inline <script>: YouTube's
-      // Content Security Policy blocks inline scripts without a nonce, so an
-      // injected inline <script> element never runs.
-      LocalDOMWindow* window = GetFrame()->DomWindow();
       if (window &&
           std::string_view(kTizenTubeReleaseRepo) != kTizenTubeUpstreamRepo) {
         std::string updater_patch =
