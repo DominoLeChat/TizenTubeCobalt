@@ -334,6 +334,7 @@
 #include "third_party/blink/renderer/core/resize_observer/resize_observer_entry.h"
 #include "third_party/blink/renderer/core/resize_observer/resize_observer_size.h"
 #include "third_party/blink/renderer/core/sanitizer/sanitizer_api.h"
+#include "third_party/blink/renderer/core/script/classic_script.h"
 #include "third_party/blink/renderer/core/script/detect_javascript_frameworks.h"
 #include "third_party/blink/renderer/core/script/script_runner.h"
 #include "third_party/blink/renderer/core/scroll/scrollbar_theme.h"
@@ -4026,11 +4027,15 @@ void Document::ImplicitClose() {
 
     if (script_container) {
       // "Amélioration du son" settings entry and audio enhancement bridge.
-      // Must run before the userscript, see the header.
-      auto* audio_settings_script = CreateRawElement(html_names::kScriptTag);
-      audio_settings_script->setTextContent(
-          String::FromUTF8(kTizenTubeAudioSettingsScript));
-      script_container->appendChild(audio_settings_script);
+      // Must run before the userscript, see the header. Run directly in the
+      // main world rather than as an inline <script> element: YouTube's
+      // Content Security Policy blocks inline scripts that carry no nonce, so
+      // an injected inline <script> never runs.
+      if (LocalDOMWindow* window = GetFrame()->DomWindow()) {
+        ClassicScript::CreateUnspecifiedScript(
+            String::FromUTF8(kTizenTubeAudioSettingsScript))
+            ->RunScript(window);
+      }
 
       // Point the userscript's built-in updater, which queries
       // api.github.com/repos/reisxd/TizenTubeCobalt/releases, at the releases of
