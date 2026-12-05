@@ -18,26 +18,37 @@ none() {
   exit 0
 }
 
-# Most recent non-expired cache artifact produced by this repository (never by
-# a fork's pull request).
-best=""
-for page in 1 2 3 4 5; do
-  chunk=$(gh api "repos/${REPO}/actions/artifacts?per_page=100&page=${page}" \
-    --jq ".artifacts[]
-      | select(.expired == false)
-      | select(.name | startswith(\"${PREFIX}\"))
-      | select(.workflow_run.head_repository_id == ${REPO_ID})
-      | \"\(.created_at) \(.workflow_run.id) \(.name)\"" 2>/dev/null) || none "artifact listing failed"
-  best=$(printf '%s\n%s\n' "${best}" "${chunk}" | sed '/^$/d' | sort -r | head -1)
-  count=$(gh api "repos/${REPO}/actions/artifacts?per_page=100&page=${page}" --jq '.artifacts | length' 2>/dev/null || echo 0)
-  (( count < 100 )) && break
-done
+# Most recent non-expired artifact produced by this repository (never by a
+# fork's pull request): preferably a finished build's cache, otherwise the
+# out/ dir saved between stages by a run that did not finish (cancelled or
+# failed), so its progress is not lost.
+STAGE_PREFIX="tt-out-${TT_PLATFORM}-"
+list_artifacts() {
+  local prefix="$1" page chunk count all=""
+  for page in 1 2 3 4 5; do
+    chunk=$(gh api "repos/${REPO}/actions/artifacts?per_page=100&page=${page}" \
+      --jq ".artifacts[]
+        | select(.expired == false)
+        | select(.name | startswith(\"${prefix}\"))
+        | select(.workflow_run.head_repository_id == ${REPO_ID})
+        | \"\(.created_at) \(.workflow_run.id) \(.workflow_run.head_sha) \(.name)\"") || return 1
+    all=$(printf '%s\n%s\n' "${all}" "${chunk}")
+    count=$(gh api "repos/${REPO}/actions/artifacts?per_page=100&page=${page}" --jq '.artifacts | length') || return 1
+    (( count < 100 )) && break
+  done
+  printf '%s\n' "${all}" | sed '/^$/d' | sort -r | head -1
+}
+
+best=$(list_artifacts "${PREFIX}") || none "artifact listing failed"
+if [[ -z "${best}" ]]; then
+  best=$(list_artifacts "${STAGE_PREFIX}") || none "artifact listing failed"
+fi
 [[ -z "${best}" ]] && none "no earlier build found"
 
 run_id=$(echo "${best}" | awk '{print $2}')
-name=$(echo "${best}" | awk '{print $3}')
-cached_sha="${name#"${PREFIX}"}"
-echo "Found ${name} from run ${run_id}"
+cached_sha=$(echo "${best}" | awk '{print $3}')
+name=$(echo "${best}" | awk '{print $4}')
+echo "Found ${name} from run ${run_id} (commit ${cached_sha})"
 
 if [[ "${cached_sha}" != "${TT_SHA}" ]]; then
   # The compare API lists at most 3000 files; DEPS changes mean third-party
