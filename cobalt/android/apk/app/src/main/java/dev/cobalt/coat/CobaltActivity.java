@@ -54,6 +54,7 @@ import dev.cobalt.shell.ShellManagerJni;
 import dev.cobalt.shell.StartupGuard;
 import dev.cobalt.util.DisplayUtil;
 import dev.cobalt.util.JavaSwitches;
+import dev.cobalt.util.PerformanceProfile;
 import dev.cobalt.util.Log;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -192,7 +193,8 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
       args.add("--remote-allow-origins=https://chrome-devtools-frontend.appspot.com");
     }
     appendMetaDataArgs(args, getActivityMetaData());
-    args.addAll(JavaSwitches.getExtraCommandLineArgs(getJavaSwitches()));
+    // Device-class tuning (RAM/CPU), see PerformanceProfile.
+    args.addAll(PerformanceProfile.getExtraCommandLineArgs(getJavaSwitches()));
     appendIntentArgs(args);
     return args;
   }

@@ -4071,32 +4071,47 @@ void Document::ImplicitClose() {
 
       auto* script = CreateRawElement(html_names::kScriptTag);
 
-      double epoch_time = base::Time::Now().InMillisecondsFSinceUnixEpochIgnoringNull();
+      // Cache-busting token that changes every 6 hours instead of at every
+      // page load. With a new URL at every load the userscript was
+      // downloaded again at each start and V8 could never reuse its code
+      // cache (keyed by URL), so it was parsed and compiled from scratch on
+      // the main thread every time, which is slow on weak CPUs. A new
+      // TizenTube release served by jsDelivr now reaches the device at most
+      // 6 hours later than before.
+      constexpr int64_t kUserScriptRefreshPeriodMs = 6 * 60 * 60 * 1000;
+      int64_t epoch_ms = static_cast<int64_t>(
+          base::Time::Now().InMillisecondsFSinceUnixEpochIgnoringNull());
       std::string url =
         std::string("https://cdn.jsdelivr.net/npm/@foxreis/tizentube/dist/userScript.js?v=")
-        + std::to_string(epoch_time);
+        + std::to_string(epoch_ms / kUserScriptRefreshPeriodMs);
 
       script->setAttribute(html_names::kSrcAttr, AtomicString(url.c_str()));
 
+      script->setAttribute(html_names::kIdAttr,
+                           AtomicString("tizentube-userscript"));
       script_container->appendChild(script);
 
-      // Request to cdn.jsdelivr.net with HEAD method to see if JSDelivr is reachable.
-      // Use a small script to check if the JSDelivr is reachable.
-      std::string check_script = R"(
-      const errMsg = 'JSDelivr is not reachable, TizenTube userscript will not be loaded. This can happen due to network issues (such as your DNS server not resolving cdn.jsdelivr.net) or if your ISP is blocking access to JSDelivr.';
-        fetch('https://cdn.jsdelivr.net/npm/@foxreis/tizentube/dist/userScript.js', { method: 'HEAD' })
-          .then(response => {
-            if (!response.ok) {
-              console.error('JSDelivr is not reachable. Status:', response.status);
-              h5vcc.tizentube.ShowAlertDialog('Error', errMsg);
-            }
-          })
-          .catch(error => {
-            h5vcc.tizentube.ShowAlertDialog('Error', errMsg);
-          });
-      )";
+      // Show the error dialog when the userscript cannot be loaded. This
+      // used to be a separate HEAD request to jsDelivr at every page load,
+      // which competed with the app's own startup requests; the script's
+      // error event fires on the same failures (network error, DNS failure,
+      // HTTP error status) without an extra request. Run in the main world,
+      // like the updater patch above, because YouTube's CSP blocks inline
+      // scripts. It runs synchronously, before the userscript request can
+      // complete.
       if (window) {
-        ClassicScript::CreateUnspecifiedScript(String::FromUTF8(check_script))
+        static constexpr char kUserScriptErrorListener[] = R"((function() {
+  const errMsg = 'JSDelivr is not reachable, TizenTube userscript will not be loaded. This can happen due to network issues (such as your DNS server not resolving cdn.jsdelivr.net) or if your ISP is blocking access to JSDelivr.';
+  const userScript = document.getElementById('tizentube-userscript');
+  if (userScript) {
+    userScript.addEventListener('error', function() {
+      console.error('TizenTube userscript could not be loaded from JSDelivr.');
+      h5vcc.tizentube.ShowAlertDialog('Error', errMsg);
+    });
+  }
+})();)";
+        ClassicScript::CreateUnspecifiedScript(
+            String::FromUTF8(kUserScriptErrorListener))
             ->RunScript(window);
       }
     }
