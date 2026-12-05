@@ -30,4 +30,12 @@ interface H5vccTizenTube {
   [CallWith=ScriptState, RaisesException]
   boolean HasSystemFeature(DOMString feature_name);
   void ShowAlertDialog(DOMString title, DOMString message);
+  // Audio enhancement of decoded (PCM) audio. The values follow the order
+  // documented in starboard::AudioEnhancerSettings::FromValues: levels in dB,
+  // frequencies in Hz; missing values keep their neutral default.
+  void SetAudioEnhancement(sequence<double> values);
+  // TizenTube debug overlay: switches the per-buffer audio measurements on or
+  // off, and returns the media pipeline state, CPU and memory use as JSON.
+  void SetDebugStatsEnabled(boolean enabled);
+  DOMString GetDebugStats();
 };

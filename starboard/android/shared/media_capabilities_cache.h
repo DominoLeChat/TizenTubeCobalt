@@ -247,6 +247,10 @@ class MediaCapabilitiesCache {
                                int bitrate,
                                int fps);
 
+  // Returns true if a non-software decoder is cached for |mime_type|. Must be
+  // called with |mutex_| held, after UpdateMediaCapabilities_Locked().
+  bool HasHardwareVideoDecoder_Locked(const std::string& mime_type) const;
+
   void UpdateMediaCapabilities_Locked();
   void LoadAudioConfigurations_Locked();
   void LoadIsAv18kCappedAt30_Locked();

@@ -402,4 +402,68 @@ TEST_F(MediaCapabilitiesCacheTest, RejectLowPerformanceSoftwareDecoder) {
             "OMX.test.soft.vp9.decoder");
 }
 
+TEST_F(MediaCapabilitiesCacheTest,
+       RejectSoftwareAv1DecoderWhenHardwareVp9DecoderExists) {
+  EXPECT_CALL(*mock_media_capabilities_provider_,
+              GetCodecCapabilities(testing::_, testing::_))
+      .WillOnce(testing::Invoke([](auto&, auto& video_caps) {
+        MediaCapabilitiesProvider::VideoCodecCapabilities av1_caps;
+        av1_caps.push_back(std::make_unique<MockVideoCodecCapability>(
+            "c2.android.av1.decoder",
+            /*is_secure_req=*/false, /*is_secure_sup=*/false,
+            /*is_tunnel_req=*/false, /*is_tunnel_sup=*/false,
+            /*is_software_decoder=*/true,
+            /*is_hdr_capable=*/false, Range{0, 2048}, Range{0, 2048},
+            Range{0, 40'000'000}, Range{0, 60}));
+        video_caps["video/av01"] = std::move(av1_caps);
+        video_caps["video/x-vnd.on2.vp9"] =
+            CreateVp9DecoderCaps(/*is_tunnel_sup=*/false);
+      }));
+
+  // The software AV1 decoder supports 1080p, but a hardware VP9 decoder
+  // exists, so AV1 must be reported as unsupported.
+  EXPECT_EQ(cache_->FindVideoDecoder("video/av01",
+                                     /*must_support_secure=*/false,
+                                     /*must_support_hdr=*/false,
+                                     /*require_software_codec=*/false,
+                                     /*must_support_tunnel_mode=*/false),
+            "");
+  EXPECT_FALSE(cache_->HasVideoDecoderFor("video/av01",
+                                          /*must_support_secure=*/false,
+                                          /*must_support_hdr=*/false,
+                                          /*must_support_tunnel_mode=*/false));
+
+  // An explicit request for a software decoder is still honored.
+  EXPECT_EQ(cache_->FindVideoDecoder("video/av01",
+                                     /*must_support_secure=*/false,
+                                     /*must_support_hdr=*/false,
+                                     /*require_software_codec=*/true,
+                                     /*must_support_tunnel_mode=*/false),
+            "c2.android.av1.decoder");
+}
+
+TEST_F(MediaCapabilitiesCacheTest,
+       KeepSoftwareAv1DecoderWithoutHardwareVp9Decoder) {
+  EXPECT_CALL(*mock_media_capabilities_provider_,
+              GetCodecCapabilities(testing::_, testing::_))
+      .WillOnce(testing::Invoke([](auto&, auto& video_caps) {
+        MediaCapabilitiesProvider::VideoCodecCapabilities av1_caps;
+        av1_caps.push_back(std::make_unique<MockVideoCodecCapability>(
+            "c2.android.av1.decoder",
+            /*is_secure_req=*/false, /*is_secure_sup=*/false,
+            /*is_tunnel_req=*/false, /*is_tunnel_sup=*/false,
+            /*is_software_decoder=*/true,
+            /*is_hdr_capable=*/false, Range{0, 2048}, Range{0, 2048},
+            Range{0, 40'000'000}, Range{0, 60}));
+        video_caps["video/av01"] = std::move(av1_caps);
+      }));
+
+  EXPECT_EQ(cache_->FindVideoDecoder("video/av01",
+                                     /*must_support_secure=*/false,
+                                     /*must_support_hdr=*/false,
+                                     /*require_software_codec=*/false,
+                                     /*must_support_tunnel_mode=*/false),
+            "c2.android.av1.decoder");
+}
+
 }  // namespace starboard

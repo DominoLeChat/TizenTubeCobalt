@@ -15,6 +15,7 @@
 #include "starboard/android/shared/audio_renderer_passthrough.h"
 
 #include <algorithm>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -22,10 +23,12 @@
 #include "starboard/android/shared/media_capabilities_cache.h"
 #include "starboard/android/shared/media_codec_audio_decoder.h"
 #include "starboard/common/check_op.h"
+#include "starboard/common/media.h"
 #include "starboard/common/string.h"
 #include "starboard/common/thread_options.h"
 #include "starboard/common/time.h"
 #include "starboard/shared/starboard/media/mime_supportability_cache.h"
+#include "starboard/shared/starboard/player/filter/tizentube_debug_stats.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 namespace starboard {
@@ -135,6 +138,13 @@ AudioRendererPassthrough::AudioRendererPassthrough(
   SB_CHECK(audio_track_factory_);
   SB_CHECK(audio_stream_info_.codec == kSbMediaAudioCodecAc3 ||
            audio_stream_info_.codec == kSbMediaAudioCodecEac3);
+  // The audio goes to the TV or receiver as is: no PCM, no audio effects.
+  TizenTubeDebugStats::ReportAudioPath(
+      "Passthrough",
+      std::to_string(audio_stream_info_.number_of_channels) + " ch, " +
+          std::to_string(audio_stream_info_.samples_per_second) + " Hz",
+      GetMediaAudioCodecName(audio_stream_info_.codec));
+  TizenTubeDebugStats::ReportAudioDecoder("aucun (flux transmis tel quel)");
 }
 
 AudioRendererPassthrough::~AudioRendererPassthrough() {

@@ -15,15 +15,18 @@
 #include "starboard/shared/starboard/player/filter/audio_renderer_pcm_internal.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <limits>
 #include <mutex>
 #include <string>
 #include <utility>
 
 #include "starboard/common/check_op.h"
+#include "starboard/common/media.h"
 #include "starboard/common/time.h"
 #include "starboard/shared/starboard/experimental_features.h"
 #include "starboard/shared/starboard/media/media_util.h"
+#include "starboard/shared/starboard/player/filter/tizentube_debug_stats.h"
 
 namespace starboard {
 
@@ -86,7 +89,8 @@ AudioRendererPcm::AudioRendererPcm(
       frame_buffer_(max_cached_frames_ * bytes_per_frame_),
       process_audio_data_job_(
           std::bind(&AudioRendererPcm::ProcessAudioData, this)),
-      audio_renderer_sink_(std::move(audio_renderer_sink)) {
+      audio_renderer_sink_(std::move(audio_renderer_sink)),
+      audio_codec_(audio_stream_info.codec) {
   SB_DLOG(INFO) << "Creating AudioRendererPcm with " << channels_
                 << " channels, " << bytes_per_frame_ << " bytes per frame, "
                 << max_cached_frames_ << " max cached frames, and "
@@ -256,6 +260,7 @@ void AudioRendererPcm::Seek(int64_t seek_to_time) {
       resampler_.reset();
       time_stretcher_.FlushBuffers();
     }
+    audio_enhancer_.reset();
 
     total_frames_sent_to_sink_ = 0;
     total_frames_consumed_by_sink_ = 0;
@@ -550,8 +555,14 @@ void AudioRendererPcm::UpdateVariablesOnSinkThread_Locked(
   is_eos_reached_on_sink_thread_ = eos_state_ >= kEOSSentToSink;
   frames_in_buffer_on_sink_thread_ = static_cast<int>(
       total_frames_sent_to_sink_ - total_frames_consumed_by_sink_);
+  const bool was_underflow = underflow_;
   underflow_ |=
       frames_in_buffer_on_sink_thread_ < kFramesInBufferBeginUnderflow;
+  if (underflow_ && !was_underflow && !paused_ && !seeking_ &&
+      total_frames_consumed_by_sink_ > 0 && eos_state_ < kEOSSentToSink) {
+    // An audio dropout, for the TizenTube debug overlay.
+    TizenTubeDebugStats::ReportAudioUnderflow();
+  }
   if (is_eos_reached_on_sink_thread_ ||
       frames_in_buffer_on_sink_thread_ >= buffered_frames_to_start_) {
     underflow_ = false;
@@ -592,6 +603,24 @@ void AudioRendererPcm::OnFirstOutput(
   } else {
     resampler_.reset(new IdentityAudioResampler);
   }
+  audio_enhancer_ =
+      std::make_unique<AudioEnhancer>(channels_, destination_sample_rate);
+  logged_enhancer_settings_.reset();
+  SB_LOG(INFO) << "[TizenTube audio] PCM renderer started: " << channels_
+               << " channels at " << destination_sample_rate << " Hz, "
+               << (audio_enhancer_->is_supported() ? "enhancer available"
+                                                   : "enhancer unsupported");
+
+  output_sample_rate_ = destination_sample_rate;
+  TizenTubeDebugStats::ReportAudioPath(
+      "PCM",
+      std::to_string(channels_) + " ch, " +
+          std::to_string(destination_sample_rate) + " Hz" +
+          (decoded_sample_rate != destination_sample_rate
+               ? " (resampled from " + std::to_string(decoded_sample_rate) +
+                     " Hz)"
+               : ""),
+      GetMediaAudioCodecName(audio_codec_));
 
   audio_renderer_sink_->Start(
       seeking_to_time_, channels_, destination_sample_rate, sink_sample_type_,
@@ -698,6 +727,46 @@ void AudioRendererPcm::ProcessAudioData() {
       if (resampled_audio->sample_type() != kSbMediaAudioSampleTypeFloat32) {
         resampled_audio =
             resampled_audio->SwitchFormatTo(kSbMediaAudioSampleTypeFloat32);
+      }
+      // TizenTube debug overlay: levels around the audio effects and their
+      // processing time, only measured while the overlay is shown.
+      const bool measure_effects = TizenTubeDebugStats::IsEnabled();
+      float peak_in = 0;
+      int64_t effects_start_ns = 0;
+      if (measure_effects) {
+        peak_in = TizenTubeDebugStats::Peak(
+            resampled_audio->data_as_float32(),
+            resampled_audio->frames() * resampled_audio->channels());
+        effects_start_ns = TizenTubeDebugStats::MonotonicNowNs();
+      }
+      if (audio_enhancer_ && resampled_audio->channels() == channels_) {
+        const AudioEnhancerSettings settings = GetAudioEnhancerSettings();
+        if (logged_enhancer_settings_ != settings) {
+          // Proof, in logcat, that the settings reach the audio pipeline.
+          SB_LOG(INFO) << "[TizenTube audio] processing with "
+                       << settings.ToString();
+          logged_enhancer_settings_ = settings;
+        }
+        audio_enhancer_->Process(resampled_audio->data_as_float32(),
+                                 resampled_audio->frames(), settings);
+      }
+      if (measure_effects) {
+        const int64_t effects_ns =
+            TizenTubeDebugStats::MonotonicNowNs() - effects_start_ns;
+        TizenTubeDebugStats::ReportAudioProcessing(
+            peak_in,
+            TizenTubeDebugStats::Peak(
+                resampled_audio->data_as_float32(),
+                resampled_audio->frames() * resampled_audio->channels()),
+            effects_ns, resampled_audio->frames(), output_sample_rate_);
+        if (audio_enhancer_) {
+          char dynamics[96];
+          snprintf(dynamics, sizeof(dynamics),
+                   "Compresseur %+.1f dB · normalisation %+.1f dB",
+                   audio_enhancer_->compressor_gain_db(),
+                   audio_enhancer_->agc_gain_db());
+          TizenTubeDebugStats::SetAudioEffectDetail(dynamics);
+        }
       }
       time_stretcher_.EnqueueBuffer(std::move(*resampled_audio));
     }
