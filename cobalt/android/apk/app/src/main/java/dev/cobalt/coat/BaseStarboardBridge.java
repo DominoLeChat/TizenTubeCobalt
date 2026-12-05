@@ -1034,62 +1034,14 @@ public class BaseStarboardBridge {
     }
   }
 
+  /**
+   * h5vcc.tizentube.InstallAppFromURL(): installs an update, using the APK that TizenTubeUpdater
+   * already downloaded in the background when there is one. Also answers the updater commands
+   * of the userscript glue in document.cc, see TizenTubeUpdater.
+   */
   @CalledByNative
   protected boolean installAppFromURL(String url) {
-    java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newSingleThreadExecutor();
-    android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
-    executor.execute(() -> {
-      java.io.File apkFile = new java.io.File(mAppContext.getFilesDir(), "downloaded_app.apk");
-      boolean success = false;
-      // Remove any leftover from a previous (possibly interrupted) download so
-      // the installer never picks up a truncated APK.
-      if (apkFile.exists() && !apkFile.delete()) {
-        Log.w(TAG, "Unable to delete previous update file " + apkFile);
-      }
-      try (java.io.InputStream in = new java.net.URL(url).openStream();
-          java.io.OutputStream out = new java.io.FileOutputStream(apkFile)) {
-        byte[] buffer = new byte[8192];
-        int len;
-        long total = 0;
-        while ((len = in.read(buffer)) != -1) {
-          out.write(buffer, 0, len);
-          total += len;
-        }
-        out.flush();
-        success = total > 0;
-        if (!success) {
-          Log.e(TAG, "Downloaded update from " + url + " is empty");
-        }
-      } catch (Exception e) {
-        Log.e(TAG, "Failed to download update from " + url, e);
-      }
-      if (!success && apkFile.exists()) {
-        apkFile.delete();
-      }
-      if (success) {
-        mainHandler.post(() -> {
-          try {
-            android.net.Uri contentUri = androidx.core.content.FileProvider.getUriForFile(
-                mAppContext,
-                mAppContext.getPackageName() + ".fileprovider",
-                apkFile);
-            android.content.Intent installIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW);
-            installIntent.setDataAndType(contentUri, "application/vnd.android.package-archive");
-            installIntent.setFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-            Activity activity = mActivityHolder.get();
-            if (activity != null) {
-              activity.startActivity(installIntent);
-            } else {
-              mAppContext.startActivity(installIntent);
-            }
-          } catch (Exception e) {
-            Log.e(TAG, "Failed to launch the package installer", e);
-          }
-        });
-      }
-      executor.shutdown();
-    });
-    return true;
+    return TizenTubeUpdater.getInstance(mAppContext).handleInstallRequest(url);
   }
 
   @CalledByNative
@@ -1128,9 +1080,17 @@ public class BaseStarboardBridge {
     return deviceName;
   }
 
+  /**
+   * ABI of this process, which is the ABI of the installed APK. Build.SUPPORTED_ABIS[0] is the
+   * device's preferred ABI: on a 64-bit device running the 32-bit APK (SHIELD TV 2019) it made
+   * the userscript's updater download the 64-bit APK.
+   */
   @CalledByNative
   protected String getArchitecture() {
-    return Build.SUPPORTED_ABIS[0];
+    if (android.os.Process.is64Bit()) {
+      return Build.SUPPORTED_64_BIT_ABIS.length > 0 ? Build.SUPPORTED_64_BIT_ABIS[0] : "arm64-v8a";
+    }
+    return Build.SUPPORTED_32_BIT_ABIS.length > 0 ? Build.SUPPORTED_32_BIT_ABIS[0] : "armeabi-v7a";
   }
 
   @CalledByNative

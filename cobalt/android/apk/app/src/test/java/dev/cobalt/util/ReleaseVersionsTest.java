@@ -1,0 +1,84 @@
+// Copyright 2026 The Cobalt Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package dev.cobalt.util;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.junit.runners.JUnit4;
+
+/** Unit tests for {@link ReleaseVersions}. */
+@RunWith(JUnit4.class)
+public class ReleaseVersionsTest {
+  @Test
+  public void testParse() {
+    assertArrayEquals(new int[] {2, 0, 7}, ReleaseVersions.parse("v2.0.7"));
+    assertArrayEquals(new int[] {2, 0, 7}, ReleaseVersions.parse("2.0.7"));
+    assertArrayEquals(new int[] {10, 12, 3}, ReleaseVersions.parse(" v10.12.3 "));
+    assertNull(ReleaseVersions.parse(null));
+    assertNull(ReleaseVersions.parse(""));
+    assertNull(ReleaseVersions.parse("v2.0"));
+    assertNull(ReleaseVersions.parse("v2.0.7-beta"));
+    assertNull(ReleaseVersions.parse("unknown"));
+  }
+
+  @Test
+  public void testIsNewer() {
+    assertTrue(ReleaseVersions.isNewer("v2.0.7", "2.0.6"));
+    assertTrue(ReleaseVersions.isNewer("v2.1.0", "2.0.9"));
+    assertTrue(ReleaseVersions.isNewer("v2.0.10", "2.0.9")); // Numeric, not text, order.
+    assertTrue(ReleaseVersions.isNewer("v3.0.0", "2.9.9"));
+    assertFalse(ReleaseVersions.isNewer("v2.0.7", "2.0.7"));
+    assertFalse(ReleaseVersions.isNewer("v2.0.6", "2.0.7"));
+    // Malformed tags or versions never trigger an update.
+    assertFalse(ReleaseVersions.isNewer("nightly", "2.0.7"));
+    assertFalse(ReleaseVersions.isNewer("v2.0.8", "unknown"));
+    assertFalse(ReleaseVersions.isNewer(null, "2.0.7"));
+  }
+
+  @Test
+  public void testVersionCodeMatchesReleaseWorkflow() {
+    // .github/workflows/tizentube_apk.yaml: major * 10000 + minor * 100 + patch.
+    assertEquals(20007L, ReleaseVersions.versionCodeOf("v2.0.7"));
+    assertEquals(20100L, ReleaseVersions.versionCodeOf("2.1.0"));
+    assertEquals(-1L, ReleaseVersions.versionCodeOf("2.1"));
+  }
+
+  @Test
+  public void testPickAssetKeepsTheInstalledArchitecture() {
+    List<String> assets =
+        Arrays.asList(
+            "TizenTubeCobalt-v2.0.7-arm64.apk", "TizenTubeCobalt-v2.0.7-arm.apk", "notes.txt");
+    assertEquals(0, ReleaseVersions.pickAsset(assets, true));
+    assertEquals(1, ReleaseVersions.pickAsset(assets, false));
+
+    List<String> reversed =
+        Arrays.asList("TizenTubeCobalt-v2.0.7-arm.apk", "TizenTubeCobalt-v2.0.7-arm64.apk");
+    assertEquals(1, ReleaseVersions.pickAsset(reversed, true));
+    assertEquals(0, ReleaseVersions.pickAsset(reversed, false));
+
+    List<String> only64 = Collections.singletonList("TizenTubeCobalt-v2.0.7-arm64.apk");
+    assertEquals(-1, ReleaseVersions.pickAsset(only64, false));
+    assertEquals(-1, ReleaseVersions.pickAsset(Collections.<String>emptyList(), true));
+  }
+}
