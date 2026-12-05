@@ -207,6 +207,77 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     return hasCategory;
   }
 
+  // Player shortcut: an "Amélioration du son" item in the player's settings
+  // panel (the popup with quality and speed), to adjust while watching. The
+  // userscript adds its own items to that popup the same way, in its
+  // resolveCommand() hook; whichever hook runs first, both see the popup.
+  var PLAYER_ITEM_ID = 'ttc-audio-player-item';
+  function addPlayerShortcut(command) {
+    var popup = command && command.openPopupAction;
+    if (!popup || popup.uniqueId !== 'playback-settings') return;
+    var list;
+    try {
+      list = popup.popup.overlaySectionRenderer.overlay.overlayTwoPanelRenderer
+                 .actionPanel.overlayPanelRenderer.content
+                 .overlayPanelItemListRenderer;
+    } catch (e) {
+      return;
+    }
+    if (!list || !Array.isArray(list.items)) return;
+    var config = readConfig() || DEFAULTS;
+    var subtitle = config[KEYS.enabled] === true ? 'Activée' : 'Désactivée';
+    for (var i = 0; i < list.items.length; i++) {
+      // The app may reuse the same popup command: refresh, don't duplicate.
+      if (list.items[i] && list.items[i].ttcAudioItem === PLAYER_ITEM_ID) {
+        list.items[i].compactLinkRenderer.subtitle = {simpleText: subtitle};
+        return;
+      }
+    }
+    var item = {
+      ttcAudioItem: PLAYER_ITEM_ID,
+      compactLinkRenderer: {
+        title: {simpleText: 'Amélioration du son'},
+        subtitle: {simpleText: subtitle},
+        icon: {iconType: 'VOLUME_UP'},
+        secondaryIcon: {iconType: 'CHEVRON_RIGHT'},
+        serviceEndpoint: {commandExecutorCommand: {commands: [audioMenu()]}}
+      }
+    };
+    list.items.splice(Math.min(2, list.items.length), 0, item);
+  }
+
+  function hookResolveCommand() {
+    var apps = window._yttv;
+    if (!apps) return false;
+    for (var name in apps) {
+      var app = apps[name];
+      var instance = app && app.instance;
+      if (!instance || typeof instance.resolveCommand !== 'function') continue;
+      if (instance.resolveCommand.ttcAudioHooked) return true;
+      var original = instance.resolveCommand;
+      var hooked = function(command, options) {
+        try {
+          addPlayerShortcut(command);
+        } catch (e) {}
+        return original.apply(this, arguments);
+      };
+      hooked.ttcAudioHooked = true;
+      instance.resolveCommand = hooked;
+      return true;
+    }
+    return false;
+  }
+  (function waitForApp() {
+    var attempts = 0;
+    var timer = setInterval(function() {
+      // Keep the hook in place if the app or the userscript replaces
+      // resolveCommand(); a hook already in the chain is detected above only
+      // when it is the outermost one, so re-check for a while.
+      hookResolveCommand();
+      if (++attempts >= 120) clearInterval(timer);
+    }, 500);
+  })();
+
   JSON.parse = function() {
     var result = nativeParse.apply(this, arguments);
     try {
