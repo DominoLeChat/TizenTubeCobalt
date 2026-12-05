@@ -4059,10 +4059,35 @@ void Document::ImplicitClose() {
   const to = 'api.github.com/repos/)" + kTizenTubeReleaseRepo + R"(/';
   const originalFetch = window.fetch;
   window.fetch = function(input, init) {
-    if (typeof input === 'string' && input.indexOf(from) !== -1) {
-      input = input.replace(from, to);
+    if (typeof input !== 'string' || input.indexOf(from) === -1) {
+      return originalFetch.call(this, input, init);
     }
-    return originalFetch.call(this, input, init);
+    input = input.replace(from, to);
+    return originalFetch.call(this, input, init).then(function(response) {
+      // A fork with no published release yet answers 404 here. Report the
+      // running version as the latest one instead of a failed update check.
+      if (response.status !== 404 || input.indexOf('/releases/latest') === -1) {
+        return response;
+      }
+      let version = '';
+      try {
+        version = window.h5vcc.tizentube.GetVersion();
+      } catch (e) {}
+      return new Response(JSON.stringify({
+        tag_name: 'v' + version,
+        published_at: new Date().toISOString(),
+        body: '',
+        // The updater looks up its asset before comparing versions, so the
+        // placeholder needs one asset per architecture.
+        assets: ['arm64.apk', 'arm.apk'].map(function(name) {
+          return {
+            name: 'TizenTubeCobalt-v' + version + '-' + name,
+            browser_download_url: 'https://github.com/' + to.split('/')[2] +
+                '/' + to.split('/')[3] + '/releases'
+          };
+        })
+      }), {status: 200, headers: {'Content-Type': 'application/json'}});
+    });
   };
 })();)";
         ClassicScript::CreateUnspecifiedScript(String::FromUTF8(updater_patch))
