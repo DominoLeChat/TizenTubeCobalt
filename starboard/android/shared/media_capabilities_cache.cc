@@ -58,6 +58,9 @@ const jint HDR_TYPE_HDR10_PLUS = 4;
 
 const char SECURE_DECODER_SUFFIX[] = ".secure";
 
+const char kAv1MimeType[] = "video/av01";
+const char kVp9MimeType[] = "video/x-vnd.on2.vp9";
+
 Range ConvertJavaRangeToRange(JNIEnv* env, jobject j_range) {
   const auto j_range_ref = JavaParamRef<jobject>(env, j_range);
   return Range(Java_MediaCodecUtil_getRangeLower(env, j_range_ref),
@@ -470,6 +473,17 @@ std::string MediaCapabilitiesCache::FindVideoDecoder(
         continue;
       }
     }
+    // TizenTube: reject the software AV1 decoder (libgav1/dav1d, shipped with
+    // Android 10+) when the device has a hardware VP9 decoder. Devices like
+    // the NVIDIA SHIELD TV (Tegra X1/X1+) have no AV1 hardware, but the
+    // software decoder claims 1080p support, so the web app would prefer AV1
+    // and decode it on the CPU: dropped frames and stutter, with no gain in
+    // picture quality over hardware VP9 at the same resolution.
+    if (!require_software_codec && video_capability->is_software_decoder() &&
+        mime_type == kAv1MimeType &&
+        HasHardwareVideoDecoder_Locked(kVp9MimeType)) {
+      continue;
+    }
     // Reject if hdr is required but codec doesn't support it.
     if (must_support_hdr && !video_capability->is_hdr_capable()) {
       continue;
@@ -492,6 +506,20 @@ std::string MediaCapabilitiesCache::FindVideoDecoder(
   }
 
   return "";
+}
+
+bool MediaCapabilitiesCache::HasHardwareVideoDecoder_Locked(
+    const std::string& mime_type) const {
+  auto iter = video_codec_capabilities_map_.find(mime_type);
+  if (iter == video_codec_capabilities_map_.end()) {
+    return false;
+  }
+  for (const auto& video_capability : iter->second) {
+    if (!video_capability->is_software_decoder()) {
+      return true;
+    }
+  }
+  return false;
 }
 
 MediaCapabilitiesCache::MediaCapabilitiesCache()
