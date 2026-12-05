@@ -12,63 +12,71 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// AudioEnhancer is a light, real-time "audio upscaler" for lossy streams.
+// AudioEnhancer: real-time processing of decoded (PCM) audio, in the spirit
+// of Viper4Android, for lossy streaming audio. Processing order:
 //
-// Lossy codecs (AAC, Opus) at streaming bitrates throw away most of the
-// content in the upper treble and narrow the stereo image. A real AI audio
-// super-resolution model is far too slow to run in real time on a TV box CPU,
-// so this uses the classic bandwidth-extension approach instead (the same idea
-// as harmonic exciters and spectral band replication):
+//  1. Preamp: a fixed gain, to leave headroom for the boosts below.
+//  2. Bass: RBJ low shelf (slope 1) at a chosen corner frequency.
+//  3. Clarity: RBJ peaking filter (Q 0.7) at a chosen frequency.
+//  4. Treble restoration: lossy codecs throw away most of the upper treble.
+//     The band from 0.6x the restoration frequency up is run through a
+//     level-normalized waveshaper; the harmonics it creates are high-passed
+//     at the restoration frequency and mixed back in, at a level given in dB
+//     relative to that source band. A real AI audio super-resolution model is
+//     far too slow for a TV box CPU; this is the classic bandwidth-extension
+//     / harmonic exciter approach.
+//  5. Stereo width: gain on the side (L-R) signal, stereo streams only.
+//  6. Peak limiter at -1 dBFS (instant attack, 150 ms release).
 //
-//  - Treble restoration: the upper mid band (above ~5.5 kHz), which survives
-//    compression, is run through a level-normalized waveshaper. The harmonics
-//    it creates are high-passed (above ~9 kHz) and mixed back in, so the
-//    regenerated treble follows the dynamics of the music.
-//  - Stereo width: the side (L-R) signal of stereo audio is boosted.
-//  - A soft limiter only acts on peaks above -1 dBFS, so the extra energy
-//    never clips.
+// Every level is in dB and every frequency in Hz. It costs a few dozen
+// multiply-adds per sample, and is bit-exact when switched off.
 //
-// On top of that, two tone controls in the spirit of Viper4Android:
-//
-//  - Bass: a low shelf (below ~100 Hz), up to +9 dB.
-//  - Clarity: a broad presence boost around 3 kHz, up to +5 dB.
-//
-// A peak limiter (instant attack, 150 ms release) keeps the boosted signal
-// under -1 dBFS.
-//
-// It cannot bring back what the codec removed, but it gives back weight, air
-// and brightness. It costs a few dozen multiply-adds per sample.
-//
-// Only decoded PCM goes through it: compressed passthrough (AC-3/E-AC-3)
-// never reaches the PCM audio renderer and is left untouched.
+// Compressed passthrough (AC-3/E-AC-3) never reaches the PCM audio renderer
+// and is left untouched.
 
 #ifndef STARBOARD_SHARED_STARBOARD_PLAYER_FILTER_AUDIO_ENHANCER_H_
 #define STARBOARD_SHARED_STARBOARD_PLAYER_FILTER_AUDIO_ENHANCER_H_
 
+#include <cstdint>
+#include <string>
 #include <vector>
 
 namespace starboard {
 
 struct AudioEnhancerSettings {
+  static constexpr float kTrebleOffDb = -60;
+
   // Master switch, handy to compare with and without the processing.
   bool enabled = false;
-  // Each control goes from 0 (off) to 100.
-  int bass = 0;
-  int clarity = 0;
-  // Amount of regenerated treble.
-  int treble_restoration = 0;
-  // Stereo widening, stereo streams only.
-  int stereo_width = 0;
+  // [-12, 0] dB.
+  float preamp_db = 0;
+  // [0, 15] dB at [30, 250] Hz.
+  float bass_db = 0;
+  float bass_hz = 80;
+  // [0, 12] dB at [500, 8000] Hz.
+  float clarity_db = 0;
+  float clarity_hz = 3000;
+  // Level of the regenerated treble relative to the source band, [-40, 0]
+  // dB; below -40 dB it is off. Restoration frequency [6000, 18000] Hz.
+  float treble_db = kTrebleOffDb;
+  float treble_hz = 10000;
+  // Side signal gain, [0, 12] dB.
+  float width_db = 0;
 
-  bool IsEnabled() const {
-    return enabled && (bass > 0 || clarity > 0 || treble_restoration > 0 ||
-                       stereo_width > 0);
+  // Every value clamped to its range.
+  AudioEnhancerSettings Clamped() const;
+  bool IsTrebleOn() const { return treble_db >= -40.f; }
+  bool HasEffect() const;
+  bool IsEnabled() const { return enabled && HasEffect(); }
+  bool operator==(const AudioEnhancerSettings& other) const;
+  bool operator!=(const AudioEnhancerSettings& other) const {
+    return !(*this == other);
   }
+  std::string ToString() const;
 };
 
 // Process-wide settings, read by every AudioEnhancer on each Process() call so
-// a change applies to the playing video. Values are clamped to [0, 100].
-// Thread-safe.
+// a change applies to the playing video. Values are clamped. Thread-safe.
 void SetAudioEnhancerSettings(const AudioEnhancerSettings& settings);
 AudioEnhancerSettings GetAudioEnhancerSettings();
 
@@ -100,6 +108,14 @@ class AudioEnhancer {
       return y;
     }
     void Clear() { z1 = z2 = 0; }
+    // Changes the response but keeps the memory, so that it doesn't click.
+    void SetCoefficients(const Biquad& from) {
+      b0 = from.b0;
+      b1 = from.b1;
+      b2 = from.b2;
+      a1 = from.a1;
+      a2 = from.a2;
+    }
   };
 
   struct ChannelState {
@@ -116,24 +132,26 @@ class AudioEnhancer {
                             float frequency,
                             float q,
                             float gain_db);
-  // Rebuilds the bass and clarity filters when their settings change.
-  void UpdateToneFilters(int bass, int clarity);
+  // Rebuilds the filters whose settings changed.
+  void UpdateFilters(const AudioEnhancerSettings& settings);
 
   const int channels_;
   const int sample_rate_;
   const bool supported_;
-  // LFE channel index of 5.1 audio, skipped by the treble restoration.
+  // LFE channel index of 5.1 audio, skipped by everything but the preamp.
   const int lfe_channel_;
   std::vector<ChannelState> states_;
   float envelope_attack_ = 0;
   float envelope_release_ = 0;
   // Smoothed gains, so that settings changes don't click.
+  float preamp_gain_ = 1;
   float treble_gain_ = 0;
   float side_gain_ = 1;
   float gain_smoothing_ = 0;
   bool was_enabled_ = false;
-  int bass_ = -1;
-  int clarity_ = -1;
+  // Settings the filters were built for.
+  bool filters_built_ = false;
+  AudioEnhancerSettings filter_settings_;
   // Peak limiter.
   float limiter_gain_ = 1;
   float limiter_release_ = 0;

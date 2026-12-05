@@ -15,46 +15,41 @@
 #include "starboard/shared/starboard/player/filter/audio_enhancer.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
+#include <cstdio>
+#include <mutex>
 
 namespace starboard {
 namespace {
 
 constexpr float kPi = 3.14159265358979f;
 
-// The band that feeds the harmonic generator, and the band the generated
-// harmonics are kept in. 4th-order Butterworth high-passes (two biquads).
-constexpr float kSourceBandHz = 5500.f;
-constexpr float kHarmonicBandHz = 9000.f;
 constexpr float kButterworthQ1 = 0.5411961f;
 constexpr float kButterworthQ2 = 1.3065630f;
+// The treble source band starts at this fraction of the restoration
+// frequency.
+constexpr float kSourceBandRatio = 0.6f;
 // Below this, the treble band is too close to Nyquist to be useful.
 constexpr int kMinSampleRate = 32000;
-
-// Mix level of the regenerated treble at 100%, relative to the source band.
-constexpr float kMaxTrebleGain = 1.2f;
-// Side gain at 100% stereo width.
-constexpr float kMaxExtraSideGain = 0.6f;
-
-// Tone controls at 100%.
-constexpr float kBassShelfHz = 100.f;
-constexpr float kMaxBassDb = 9.f;
-constexpr float kClarityHz = 3000.f;
 constexpr float kClarityQ = 0.7f;
-constexpr float kMaxClarityDb = 5.f;
-
+// Measured: with a mix gain of 1, the regenerated treble sits 11.5 dB below
+// the source band. Used to turn the treble level in dB into a mix gain.
+constexpr float kTrebleCalibrationDb = 11.5f;
 // Peak limiter ceiling (-1 dBFS).
 constexpr float kLimiterCeiling = 0.89f;
 
-std::atomic<bool> g_enabled{false};
-std::atomic<int> g_bass{0};
-std::atomic<int> g_clarity{0};
-std::atomic<int> g_treble_restoration{0};
-std::atomic<int> g_stereo_width{0};
+std::mutex g_settings_mutex;
+AudioEnhancerSettings g_settings;
 
-int ClampPercent(int value) {
-  return std::clamp(value, 0, 100);
+float Clamp(float value, float low, float high) {
+  if (!(value == value)) {  // NaN.
+    return low;
+  }
+  return std::clamp(value, low, high);
+}
+
+float DbToGain(float db) {
+  return std::pow(10.f, db / 20.f);
 }
 
 // Rational approximation of tanh(), accurate enough on [-3, 3].
@@ -64,28 +59,57 @@ inline float FastTanh(float x) {
   return x * (27.f + x2) / (27.f + 9.f * x2);
 }
 
-
 }  // namespace
 
+AudioEnhancerSettings AudioEnhancerSettings::Clamped() const {
+  AudioEnhancerSettings s = *this;
+  s.preamp_db = Clamp(preamp_db, -12.f, 0.f);
+  s.bass_db = Clamp(bass_db, 0.f, 15.f);
+  s.bass_hz = Clamp(bass_hz, 30.f, 250.f);
+  s.clarity_db = Clamp(clarity_db, 0.f, 12.f);
+  s.clarity_hz = Clamp(clarity_hz, 500.f, 8000.f);
+  s.treble_db = treble_db < -40.f ? kTrebleOffDb : Clamp(treble_db, -40.f, 0.f);
+  s.treble_hz = Clamp(treble_hz, 6000.f, 18000.f);
+  s.width_db = Clamp(width_db, 0.f, 12.f);
+  return s;
+}
+
+bool AudioEnhancerSettings::HasEffect() const {
+  return preamp_db < 0.f || bass_db > 0.f || clarity_db > 0.f ||
+         IsTrebleOn() || width_db > 0.f;
+}
+
+bool AudioEnhancerSettings::operator==(
+    const AudioEnhancerSettings& other) const {
+  return enabled == other.enabled && preamp_db == other.preamp_db &&
+         bass_db == other.bass_db && bass_hz == other.bass_hz &&
+         clarity_db == other.clarity_db && clarity_hz == other.clarity_hz &&
+         treble_db == other.treble_db && treble_hz == other.treble_hz &&
+         width_db == other.width_db;
+}
+
+std::string AudioEnhancerSettings::ToString() const {
+  char buffer[256];
+  snprintf(buffer, sizeof(buffer),
+           "enabled=%d preamp=%.1fdB bass=%+.1fdB@%.0fHz "
+           "clarity=%+.1fdB@%.0fHz treble=%s@%.0fHz width=%+.1fdB",
+           enabled ? 1 : 0, preamp_db, bass_db, bass_hz, clarity_db,
+           clarity_hz,
+           IsTrebleOn() ? (std::to_string(static_cast<int>(treble_db)) + "dB")
+                              .c_str()
+                        : "off",
+           treble_hz, width_db);
+  return buffer;
+}
+
 void SetAudioEnhancerSettings(const AudioEnhancerSettings& settings) {
-  g_enabled.store(settings.enabled, std::memory_order_relaxed);
-  g_bass.store(ClampPercent(settings.bass), std::memory_order_relaxed);
-  g_clarity.store(ClampPercent(settings.clarity), std::memory_order_relaxed);
-  g_treble_restoration.store(ClampPercent(settings.treble_restoration),
-                             std::memory_order_relaxed);
-  g_stereo_width.store(ClampPercent(settings.stereo_width),
-                       std::memory_order_relaxed);
+  std::lock_guard lock(g_settings_mutex);
+  g_settings = settings.Clamped();
 }
 
 AudioEnhancerSettings GetAudioEnhancerSettings() {
-  AudioEnhancerSettings settings;
-  settings.enabled = g_enabled.load(std::memory_order_relaxed);
-  settings.bass = g_bass.load(std::memory_order_relaxed);
-  settings.clarity = g_clarity.load(std::memory_order_relaxed);
-  settings.treble_restoration =
-      g_treble_restoration.load(std::memory_order_relaxed);
-  settings.stereo_width = g_stereo_width.load(std::memory_order_relaxed);
-  return settings;
+  std::lock_guard lock(g_settings_mutex);
+  return g_settings;
 }
 
 // static
@@ -146,31 +170,6 @@ AudioEnhancer::Biquad AudioEnhancer::MakePeaking(int sample_rate,
   return biquad;
 }
 
-void AudioEnhancer::UpdateToneFilters(int bass, int clarity) {
-  if (bass == bass_ && clarity == clarity_) {
-    return;
-  }
-  // Only the coefficients change: the filter memory is kept so that the
-  // change doesn't click.
-  const Biquad bass_shelf =
-      MakeLowShelf(sample_rate_, kBassShelfHz, kMaxBassDb * bass / 100.f);
-  const Biquad clarity_peak = MakePeaking(sample_rate_, kClarityHz, kClarityQ,
-                                          kMaxClarityDb * clarity / 100.f);
-  for (auto& state : states_) {
-    auto copy_coefficients = [](const Biquad& from, Biquad* to) {
-      to->b0 = from.b0;
-      to->b1 = from.b1;
-      to->b2 = from.b2;
-      to->a1 = from.a1;
-      to->a2 = from.a2;
-    };
-    copy_coefficients(bass_shelf, &state.bass_shelf);
-    copy_coefficients(clarity_peak, &state.clarity_peak);
-  }
-  bass_ = bass;
-  clarity_ = clarity;
-}
-
 AudioEnhancer::AudioEnhancer(int channels, int sample_rate)
     : channels_(channels),
       sample_rate_(sample_rate),
@@ -179,32 +178,62 @@ AudioEnhancer::AudioEnhancer(int channels, int sample_rate)
   if (!supported_) {
     return;
   }
-  ChannelState state;
-  state.source_hp[0] = MakeHighPass(sample_rate, kSourceBandHz, kButterworthQ1);
-  state.source_hp[1] = MakeHighPass(sample_rate, kSourceBandHz, kButterworthQ2);
-  state.harmonic_hp[0] =
-      MakeHighPass(sample_rate, kHarmonicBandHz, kButterworthQ1);
-  state.harmonic_hp[1] =
-      MakeHighPass(sample_rate, kHarmonicBandHz, kButterworthQ2);
-  states_.assign(channels, state);
-
+  states_.resize(channels);
   const float rate = static_cast<float>(sample_rate);
   envelope_attack_ = 1.f - std::exp(-1.f / (0.001f * rate));
   envelope_release_ = 1.f - std::exp(-1.f / (0.050f * rate));
   gain_smoothing_ = 1.f - std::exp(-1.f / (0.020f * rate));
   limiter_release_ = 1.f - std::exp(-1.f / (0.150f * rate));
-  UpdateToneFilters(0, 0);
+}
+
+void AudioEnhancer::UpdateFilters(const AudioEnhancerSettings& settings) {
+  const bool rebuild_all = !filters_built_;
+  const AudioEnhancerSettings& old = filter_settings_;
+  // The treble restoration frequency must stay below Nyquist.
+  const float treble_hz =
+      std::min(settings.treble_hz, 0.42f * static_cast<float>(sample_rate_));
+  if (rebuild_all || settings.bass_db != old.bass_db ||
+      settings.bass_hz != old.bass_hz) {
+    const Biquad shelf =
+        MakeLowShelf(sample_rate_, settings.bass_hz, settings.bass_db);
+    for (auto& state : states_) {
+      state.bass_shelf.SetCoefficients(shelf);
+    }
+  }
+  if (rebuild_all || settings.clarity_db != old.clarity_db ||
+      settings.clarity_hz != old.clarity_hz) {
+    const Biquad peak = MakePeaking(sample_rate_, settings.clarity_hz,
+                                    kClarityQ, settings.clarity_db);
+    for (auto& state : states_) {
+      state.clarity_peak.SetCoefficients(peak);
+    }
+  }
+  if (rebuild_all || settings.treble_hz != old.treble_hz) {
+    const float source_hz = treble_hz * kSourceBandRatio;
+    const Biquad source[2] = {
+        MakeHighPass(sample_rate_, source_hz, kButterworthQ1),
+        MakeHighPass(sample_rate_, source_hz, kButterworthQ2)};
+    const Biquad harmonic[2] = {
+        MakeHighPass(sample_rate_, treble_hz, kButterworthQ1),
+        MakeHighPass(sample_rate_, treble_hz, kButterworthQ2)};
+    for (auto& state : states_) {
+      for (int i = 0; i < 2; ++i) {
+        state.source_hp[i].SetCoefficients(source[i]);
+        state.harmonic_hp[i].SetCoefficients(harmonic[i]);
+      }
+    }
+  }
+  filter_settings_ = settings;
+  filters_built_ = true;
 }
 
 void AudioEnhancer::Reset() {
   for (auto& state : states_) {
     state.bass_shelf.Clear();
     state.clarity_peak.Clear();
-    for (auto& biquad : state.source_hp) {
-      biquad.Clear();
-    }
-    for (auto& biquad : state.harmonic_hp) {
-      biquad.Clear();
+    for (int i = 0; i < 2; ++i) {
+      state.source_hp[i].Clear();
+      state.harmonic_hp[i].Clear();
     }
     state.envelope = 0;
   }
@@ -217,17 +246,19 @@ void AudioEnhancer::Process(float* samples, int frames) {
 
 void AudioEnhancer::Process(float* samples,
                             int frames,
-                            const AudioEnhancerSettings& settings) {
+                            const AudioEnhancerSettings& requested) {
   if (!supported_ || !samples || frames <= 0) {
     return;
   }
 
-  const bool enabled = settings.IsEnabled();
-  const bool gains_are_neutral = treble_gain_ < 1e-4f &&
-                                 std::fabs(side_gain_ - 1.f) < 1e-4f &&
-                                 limiter_gain_ > 1.f - 1e-4f;
+  const AudioEnhancerSettings clamped = requested.Clamped();
+  const bool enabled = clamped.IsEnabled();
+  const bool gains_are_neutral =
+      std::fabs(preamp_gain_ - 1.f) < 1e-4f && treble_gain_ < 1e-4f &&
+      std::fabs(side_gain_ - 1.f) < 1e-4f && limiter_gain_ > 1.f - 1e-4f;
   if (!enabled && gains_are_neutral) {
     // Fully off: leave the audio bit-exact and cost nothing.
+    preamp_gain_ = 1;
     treble_gain_ = 0;
     side_gain_ = 1;
     limiter_gain_ = 1;
@@ -242,35 +273,49 @@ void AudioEnhancer::Process(float* samples,
 
   // While switching off, everything glides back to neutral before the bypass
   // above kicks in.
-  const int bass = enabled ? ClampPercent(settings.bass) : 0;
-  const int clarity = enabled ? ClampPercent(settings.clarity) : 0;
-  const int treble = enabled ? ClampPercent(settings.treble_restoration) : 0;
-  const int width = enabled ? ClampPercent(settings.stereo_width) : 0;
-  UpdateToneFilters(bass, clarity);
-  const bool tone_active = bass > 0 || clarity > 0;
+  AudioEnhancerSettings settings = clamped;
+  if (!enabled) {
+    settings.preamp_db = 0;
+    settings.bass_db = 0;
+    settings.clarity_db = 0;
+    settings.treble_db = AudioEnhancerSettings::kTrebleOffDb;
+    settings.width_db = 0;
+  }
+  UpdateFilters(settings);
+  const bool bass_active = settings.bass_db > 0.f;
+  const bool clarity_active = settings.clarity_db > 0.f;
 
-  const float target_treble_gain = kMaxTrebleGain * treble / 100.f;
+  const float target_preamp_gain = DbToGain(settings.preamp_db);
+  const float target_treble_gain =
+      settings.IsTrebleOn()
+          ? DbToGain(settings.treble_db + kTrebleCalibrationDb)
+          : 0.f;
   const float target_side_gain =
-      channels_ == 2 ? 1.f + kMaxExtraSideGain * width / 100.f : 1.f;
+      channels_ == 2 ? DbToGain(settings.width_db) : 1.f;
 
   for (int frame = 0; frame < frames; ++frame) {
+    preamp_gain_ += gain_smoothing_ * (target_preamp_gain - preamp_gain_);
     treble_gain_ += gain_smoothing_ * (target_treble_gain - treble_gain_);
     side_gain_ += gain_smoothing_ * (target_side_gain - side_gain_);
 
     float* frame_samples = samples + static_cast<size_t>(frame) * channels_;
 
     for (int channel = 0; channel < channels_; ++channel) {
+      float input = frame_samples[channel] * preamp_gain_;
       if (channel == lfe_channel_) {
+        frame_samples[channel] = input;
         continue;
       }
       ChannelState& state = states_[channel];
-      float input = frame_samples[channel];
 
-      if (tone_active) {
-        input = state.clarity_peak.Run(state.bass_shelf.Run(input));
+      if (bass_active) {
+        input = state.bass_shelf.Run(input);
+      }
+      if (clarity_active) {
+        input = state.clarity_peak.Run(input);
       }
 
-      // Upper mid band that survives lossy compression.
+      // Upper band that survives lossy compression.
       const float band = state.source_hp[1].Run(state.source_hp[0].Run(input));
 
       // Follow its level, then shape the level-normalized band so that the
@@ -285,7 +330,7 @@ void AudioEnhancer::Process(float* samples,
       const float shaped =
           0.6f * std::fabs(normalized) + 0.4f * FastTanh(1.5f * normalized);
 
-      // Keep only the new content above the harmonic band edge.
+      // Keep only the new content above the restoration frequency.
       const float harmonics = state.harmonic_hp[1].Run(
           state.harmonic_hp[0].Run(shaped * envelope));
 

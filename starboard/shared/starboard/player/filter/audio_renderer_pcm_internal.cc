@@ -595,6 +595,11 @@ void AudioRendererPcm::OnFirstOutput(
   }
   audio_enhancer_ =
       std::make_unique<AudioEnhancer>(channels_, destination_sample_rate);
+  logged_enhancer_settings_.reset();
+  SB_LOG(INFO) << "[TizenTube audio] PCM renderer started: " << channels_
+               << " channels at " << destination_sample_rate << " Hz, "
+               << (audio_enhancer_->is_supported() ? "enhancer available"
+                                                   : "enhancer unsupported");
 
   audio_renderer_sink_->Start(
       seeking_to_time_, channels_, destination_sample_rate, sink_sample_type_,
@@ -703,8 +708,15 @@ void AudioRendererPcm::ProcessAudioData() {
             resampled_audio->SwitchFormatTo(kSbMediaAudioSampleTypeFloat32);
       }
       if (audio_enhancer_ && resampled_audio->channels() == channels_) {
+        const AudioEnhancerSettings settings = GetAudioEnhancerSettings();
+        if (logged_enhancer_settings_ != settings) {
+          // Proof, in logcat, that the settings reach the audio pipeline.
+          SB_LOG(INFO) << "[TizenTube audio] processing with "
+                       << settings.ToString();
+          logged_enhancer_settings_ = settings;
+        }
         audio_enhancer_->Process(resampled_audio->data_as_float32(),
-                                 resampled_audio->frames());
+                                 resampled_audio->frames(), settings);
       }
       time_stretcher_.EnqueueBuffer(std::move(*resampled_audio));
     }

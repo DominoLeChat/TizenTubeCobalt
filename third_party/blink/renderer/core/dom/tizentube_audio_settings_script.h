@@ -42,20 +42,51 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   var CONFIG_KEY = 'ytaf-configuration';
   var KEYS = {
     enabled: 'ttcAudioEnabled',
-    bass: 'ttcAudioBass',
-    clarity: 'ttcAudioClarity',
-    treble: 'ttcAudioTreble',
-    width: 'ttcAudioWidth',
+    preampDb: 'ttcAudioPreampDb',
+    bassDb: 'ttcAudioBassDb',
+    bassHz: 'ttcAudioBassHz',
+    clarityDb: 'ttcAudioClarityDb',
+    clarityHz: 'ttcAudioClarityHz',
+    trebleDb: 'ttcAudioTrebleDb',
+    trebleHz: 'ttcAudioTrebleHz',
+    widthDb: 'ttcAudioWidthDb',
     bestStream: 'ttcBestAudioStream'
   };
+  var TREBLE_OFF = -60;
   var DEFAULTS = {
     ttcAudioEnabled: false,
-    ttcAudioBass: 50,
-    ttcAudioClarity: 50,
-    ttcAudioTreble: 50,
-    ttcAudioWidth: 0,
+    ttcAudioPreampDb: 0,
+    ttcAudioBassDb: 6,
+    ttcAudioBassHz: 80,
+    ttcAudioClarityDb: 3,
+    ttcAudioClarityHz: 3000,
+    ttcAudioTrebleDb: -15,
+    ttcAudioTrebleHz: 10000,
+    ttcAudioWidthDb: 0,
     ttcBestAudioStream: true
   };
+  // Choices offered in the menus.
+  var CHOICES = {
+    ttcAudioPreampDb: [0, -1, -2, -3, -4, -5, -6, -8, -10, -12],
+    ttcAudioBassDb: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    ttcAudioBassHz: [40, 50, 60, 80, 100, 120, 150, 200, 250],
+    ttcAudioClarityDb: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    ttcAudioClarityHz: [1000, 1500, 2000, 2500, 3000, 3500, 4000, 5000, 6000,
+                        8000],
+    ttcAudioTrebleDb: [TREBLE_OFF, -30, -27, -24, -21, -18, -15, -12, -9, -6,
+                       -3],
+    ttcAudioTrebleHz: [6000, 8000, 10000, 12000, 14000, 16000],
+    ttcAudioWidthDb: [0, 1, 2, 3, 4, 5, 6, 8, 10, 12]
+  };
+
+  function formatDb(value) {
+    if (value <= TREBLE_OFF) return 'Désactivé';
+    return (value > 0 ? '+' : '') + String(value).replace('.', ',') + ' dB';
+  }
+  function formatHz(value) {
+    return value >= 1000 ? String(value / 1000).replace('.', ',') + ' kHz' :
+                           value + ' Hz';
+  }
 
   function readConfig() {
     try {
@@ -84,10 +115,9 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     }
   })();
 
-  function level(config, key) {
+  function number(config, key) {
     var value = Number(config[key]);
-    if (!isFinite(value)) value = DEFAULTS[key];
-    return Math.max(0, Math.min(100, Math.round(value)));
+    return isFinite(value) ? value : DEFAULTS[key];
   }
 
   var lastRaw = null;
@@ -99,19 +129,23 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     var config = readConfig() || DEFAULTS;
     var settings = [
       config[KEYS.enabled] === true,
-      level(config, KEYS.bass),
-      level(config, KEYS.clarity),
-      level(config, KEYS.treble),
-      level(config, KEYS.width)
+      number(config, KEYS.preampDb),
+      number(config, KEYS.bassDb),
+      number(config, KEYS.bassHz),
+      number(config, KEYS.clarityDb),
+      number(config, KEYS.clarityHz),
+      number(config, KEYS.trebleDb),
+      number(config, KEYS.trebleHz),
+      number(config, KEYS.widthDb)
     ];
     var signature = settings.join(',');
     if (signature === lastApplied) return;
     var bridge = window.h5vcc && window.h5vcc.tizentube;
     if (!bridge || typeof bridge.SetAudioEnhancement !== 'function') return;
     try {
-      bridge.SetAudioEnhancement(settings[0], settings[1], settings[2],
-                                 settings[3], settings[4]);
+      bridge.SetAudioEnhancement.apply(bridge, settings);
       lastApplied = signature;
+      console.info('[TizenTube audio] settings sent: ' + signature);
     } catch (e) {
       console.warn('TizenTube audio enhancement:', e);
     }
@@ -121,19 +155,16 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   // made in its menus; pick changes up from there.
   setInterval(applySettings, 1000);
 
-  function levelMenu(header, key, subtitle) {
+  function valueMenu(header, key, format, description) {
+    var config = readConfig() || DEFAULTS;
     var options = [];
-    var steps = [0, 25, 50, 75, 100];
-    for (var i = 0; i < steps.length; i++) {
-      options.push({
-        name: steps[i] === 0 ? 'Désactivé' : steps[i] + ' %',
-        key: key,
-        value: steps[i]
-      });
+    var values = CHOICES[key];
+    for (var i = 0; i < values.length; i++) {
+      options.push({name: format(values[i]), key: key, value: values[i]});
     }
     return {
-      name: header,
-      subtitle: subtitle,
+      name: header + ' : ' + format(number(config, key)),
+      subtitle: description,
       value: null,
       menuId: 'ttc-audio-' + key,
       menuHeader: header,
@@ -157,13 +188,24 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
               subtitle: 'Sans effet en passthrough Dolby (AC-3/E-AC-3)',
               value: KEYS.enabled
             },
-            levelMenu('Basses', KEYS.bass, 'Renforce le grave, jusqu\'à +9 dB'),
-            levelMenu('Clarté', KEYS.clarity,
-                      'Fait ressortir voix et instruments, jusqu\'à +5 dB'),
-            levelMenu('Restauration des aigus', KEYS.treble,
-                      'Recrée les aigus coupés par la compression'),
-            levelMenu('Largeur stéréo', KEYS.width,
-                      'Élargit la scène sonore (stéréo uniquement)')
+            valueMenu('Préampli', KEYS.preampDb, formatDb,
+                      'Baisse le niveau d\'entrée pour laisser de la marge ' +
+                      'aux renforcements (limiteur à -1 dBFS)'),
+            valueMenu('Basses, gain', KEYS.bassDb, formatDb,
+                      'Low shelf : gain sous la fréquence de coupure'),
+            valueMenu('Basses, fréquence', KEYS.bassHz, formatHz,
+                      'Fréquence de coupure du low shelf (gain à moitié)'),
+            valueMenu('Clarté, gain', KEYS.clarityDb, formatDb,
+                      'Filtre en cloche (Q 0,7) sur le haut-médium'),
+            valueMenu('Clarté, fréquence', KEYS.clarityHz, formatHz,
+                      'Fréquence centrale du filtre en cloche'),
+            valueMenu('Aigus recréés, niveau', KEYS.trebleDb, formatDb,
+                      'Niveau des harmoniques recréées, par rapport à la ' +
+                      'bande source (de 0,6× la fréquence jusqu\'à elle)'),
+            valueMenu('Aigus recréés, fréquence', KEYS.trebleHz, formatHz,
+                      'Au-dessus de cette fréquence, les aigus sont recréés'),
+            valueMenu('Largeur stéréo', KEYS.widthDb, formatDb,
+                      'Gain sur le signal latéral (G-D), stéréo uniquement')
           ],
           selectedIndex: 0,
           update: false,
@@ -184,7 +226,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
         items: [{
           settingActionRenderer: {
             title: {runs: [{text: title}]},
-            summary: {runs: [{text: 'Basses, clarté, aigus et largeur stéréo'}]},
+            summary: {runs: [{text: 'Préampli, basses, clarté, aigus, largeur stéréo (dB, Hz)'}]},
             actionLabel: {runs: [{text: title}]},
             serviceEndpoint: audioMenu(),
             itemId: 'tizentube_audio_open_action',

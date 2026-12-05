@@ -67,10 +67,14 @@ class MODULES_EXPORT H5vccTizenTube final
   void ShowAlertDialog(const WTF::String& title,
                         const WTF::String& message);
   void SetAudioEnhancement(bool enabled,
-                           int32_t bass,
-                           int32_t clarity,
-                           int32_t treble_restoration,
-                           int32_t stereo_width);
+                           double preamp_db,
+                           double bass_db,
+                           double bass_hz,
+                           double clarity_db,
+                           double clarity_hz,
+                           double treble_db,
+                           double treble_hz,
+                           double width_db);
 
   bool EnsureReceiverIsBound();
 

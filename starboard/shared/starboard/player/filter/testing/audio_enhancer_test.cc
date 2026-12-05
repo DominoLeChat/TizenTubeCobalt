@@ -59,50 +59,96 @@ TEST(AudioEnhancerTest, DisabledIsBitExact) {
   std::vector<float> output = input;
   AudioEnhancerSettings settings;
   settings.enabled = false;
-  settings.bass = 100;
-  settings.treble_restoration = 100;
+  settings.bass_db = 9;
+  settings.treble_db = -12;
   AudioEnhancer enhancer(2, kSampleRate);
   enhancer.Process(output.data(), 4800, settings);
   EXPECT_EQ(input, output);
 }
 
-TEST(AudioEnhancerTest, BassBoostsLowsOnly) {
+TEST(AudioEnhancerTest, BassShelfMatchesTheRequestedGain) {
   AudioEnhancerSettings settings;
   settings.enabled = true;
-  settings.bass = 100;
-  EXPECT_NEAR(SineGainDb(40, settings), 8.7, 0.5);
-  EXPECT_NEAR(SineGainDb(1000, settings), 0, 0.2);
+  settings.bass_db = 9;
+  settings.bass_hz = 100;
+  EXPECT_NEAR(SineGainDb(30, settings), 9, 0.6);
+  EXPECT_NEAR(SineGainDb(100, settings), 4.5, 0.6);
+  EXPECT_NEAR(SineGainDb(2000, settings), 0, 0.2);
+  settings.bass_hz = 60;
+  EXPECT_NEAR(SineGainDb(60, settings), 4.5, 0.6);
 }
 
-TEST(AudioEnhancerTest, ClarityBoostsPresence) {
+TEST(AudioEnhancerTest, ClarityPeakMatchesTheRequestedGain) {
   AudioEnhancerSettings settings;
   settings.enabled = true;
-  settings.clarity = 100;
-  EXPECT_NEAR(SineGainDb(3000, settings), 5, 0.3);
-  EXPECT_NEAR(SineGainDb(200, settings), 0, 0.3);
+  settings.clarity_db = 6;
+  settings.clarity_hz = 2000;
+  EXPECT_NEAR(SineGainDb(2000, settings), 6, 0.3);
+  EXPECT_NEAR(SineGainDb(100, settings), 0, 0.3);
 }
 
-TEST(AudioEnhancerTest, TrebleRestorationAddsContentAboveTheBand) {
-  // A 6 kHz tone: the enhancer must add energy at its 12 kHz octave.
+TEST(AudioEnhancerTest, PreampLowersTheLevel) {
+  AudioEnhancerSettings settings;
+  settings.enabled = true;
+  settings.preamp_db = -6;
+  EXPECT_NEAR(SineGainDb(1000, settings), -6, 0.1);
+}
+
+TEST(AudioEnhancerTest, WidthBoostsTheSideSignal) {
   const int frames = kSampleRate / 2;
-  std::vector<float> samples = MakeStereoSine(6000, 0.3, frames);
+  std::vector<float> samples(frames * 2);
+  for (int i = 0; i < frames; ++i) {
+    // Pure side signal.
+    samples[2 * i] = 0.1f;
+    samples[2 * i + 1] = -0.1f;
+  }
   AudioEnhancerSettings settings;
   settings.enabled = true;
-  settings.treble_restoration = 100;
+  settings.width_db = 6;
   AudioEnhancer enhancer(2, kSampleRate);
   enhancer.Process(samples.data(), frames, settings);
+  EXPECT_NEAR(samples[2 * (frames - 1)], 0.1f * std::pow(10.f, 6.f / 20.f),
+              1e-3);
+}
 
-  // Goertzel at 12 kHz on the left channel.
-  const double coefficient = 2 * std::cos(2 * kPi * 12000 / kSampleRate);
-  double s1 = 0;
-  double s2 = 0;
-  for (int i = frames / 2; i < frames; ++i) {
-    const double s0 = samples[2 * i] + coefficient * s1 - s2;
-    s2 = s1;
-    s1 = s0;
+// Level in dB of the content of the left channel between |low| and |high|
+// Hz, from a naive DFT over the second half of the buffer.
+double BandEnergyDb(const std::vector<float>& samples,
+                    int frames,
+                    double low,
+                    double high) {
+  double energy = 0;
+  const int start = frames / 2;
+  const int length = frames - start;
+  for (double f = low; f <= high; f += 100) {
+    double re = 0;
+    double im = 0;
+    for (int i = 0; i < length; ++i) {
+      const double phase = 2 * kPi * f * i / kSampleRate;
+      re += samples[2 * (start + i)] * std::cos(phase);
+      im += samples[2 * (start + i)] * std::sin(phase);
+    }
+    energy += re * re + im * im;
   }
-  const double power = s1 * s1 + s2 * s2 - coefficient * s1 * s2;
-  EXPECT_GT(power, 1.0);
+  return 10 * std::log10(energy + 1e-30);
+}
+
+TEST(AudioEnhancerTest, TrebleRestorationLevelFollowsTheSetting) {
+  // A 7 kHz tone (in the source band of a 10 kHz restoration): its
+  // regenerated octave at 14 kHz must sit near the requested level.
+  const int frames = 9600;
+  for (float level : {-20.f, -10.f}) {
+    std::vector<float> samples = MakeStereoSine(7000, 0.3, frames);
+    AudioEnhancerSettings settings;
+    settings.enabled = true;
+    settings.treble_db = level;
+    settings.treble_hz = 10000;
+    AudioEnhancer enhancer(2, kSampleRate);
+    enhancer.Process(samples.data(), frames, settings);
+    const double source = BandEnergyDb(samples, frames, 6000, 9000);
+    const double regenerated = BandEnergyDb(samples, frames, 10500, 23000);
+    EXPECT_NEAR(regenerated - source, level, 4.0) << "level " << level;
+  }
 }
 
 TEST(AudioEnhancerTest, LimiterKeepsPeaksBelowFullScale) {
@@ -110,10 +156,10 @@ TEST(AudioEnhancerTest, LimiterKeepsPeaksBelowFullScale) {
   std::vector<float> samples = MakeStereoSine(50, 0.95, frames);
   AudioEnhancerSettings settings;
   settings.enabled = true;
-  settings.bass = 100;
-  settings.clarity = 100;
-  settings.treble_restoration = 100;
-  settings.stereo_width = 100;
+  settings.bass_db = 15;
+  settings.clarity_db = 12;
+  settings.treble_db = 0;
+  settings.width_db = 12;
   AudioEnhancer enhancer(2, kSampleRate);
   for (int offset = 0; offset < frames; offset += 960) {
     enhancer.Process(samples.data() + 2 * offset,
@@ -129,12 +175,14 @@ TEST(AudioEnhancerTest, ReturnsToBitExactAfterBeingSwitchedOff) {
   AudioEnhancer enhancer(2, kSampleRate);
   AudioEnhancerSettings on;
   on.enabled = true;
-  on.bass = 100;
-  on.stereo_width = 100;
+  on.preamp_db = -3;
+  on.bass_db = 12;
+  on.width_db = 6;
   std::vector<float> loud = MakeStereoSine(60, 0.9, kSampleRate);
   enhancer.Process(loud.data(), kSampleRate, on);
 
-  AudioEnhancerSettings off;
+  AudioEnhancerSettings off = on;
+  off.enabled = false;
   std::vector<float> input = MakeStereoSine(440, 0.5, 2 * kSampleRate);
   std::vector<float> output = input;
   for (int offset = 0; offset < 2 * kSampleRate; offset += 960) {
@@ -149,13 +197,19 @@ TEST(AudioEnhancerTest, ReturnsToBitExactAfterBeingSwitchedOff) {
 TEST(AudioEnhancerTest, GlobalSettingsAreClamped) {
   AudioEnhancerSettings settings;
   settings.enabled = true;
-  settings.bass = 250;
-  settings.clarity = -4;
+  settings.bass_db = 40;
+  settings.bass_hz = 5;
+  settings.clarity_db = -4;
+  settings.treble_db = -45;
+  settings.width_db = 0.f / 0.f;
   SetAudioEnhancerSettings(settings);
   AudioEnhancerSettings stored = GetAudioEnhancerSettings();
   EXPECT_TRUE(stored.enabled);
-  EXPECT_EQ(stored.bass, 100);
-  EXPECT_EQ(stored.clarity, 0);
+  EXPECT_EQ(stored.bass_db, 15);
+  EXPECT_EQ(stored.bass_hz, 30);
+  EXPECT_EQ(stored.clarity_db, 0);
+  EXPECT_FALSE(stored.IsTrebleOn());
+  EXPECT_EQ(stored.width_db, 0);
   SetAudioEnhancerSettings(AudioEnhancerSettings());
 }
 
@@ -166,7 +220,7 @@ TEST(AudioEnhancerTest, UnsupportedFormatsAreLeftAlone) {
   std::vector<float> output = input;
   AudioEnhancerSettings settings;
   settings.enabled = true;
-  settings.bass = 100;
+  settings.bass_db = 9;
   enhancer.Process(output.data(), 480, settings);
   EXPECT_EQ(input, output);
 }

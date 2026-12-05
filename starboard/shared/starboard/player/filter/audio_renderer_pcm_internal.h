@@ -168,6 +168,8 @@ class AudioRendererPcm : public AudioRenderer,
   // TizenTube audio enhancement (bass, clarity, treble restoration, stereo
   // width). Created with the resampler, at the sink's sample rate.
   std::unique_ptr<AudioEnhancer> audio_enhancer_;
+  // Last settings logged by the audio enhancer, to log changes once.
+  std::optional<AudioEnhancerSettings> logged_enhancer_settings_;
   std::optional<int> decoder_sample_rate_;
   AudioTimeStretcher time_stretcher_;
 

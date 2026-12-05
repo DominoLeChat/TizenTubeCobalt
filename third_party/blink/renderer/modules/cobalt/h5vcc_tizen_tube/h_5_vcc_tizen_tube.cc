@@ -14,6 +14,7 @@
 
 #include "third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.h"
 
+#include "base/logging.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
@@ -180,19 +181,29 @@ void H5vccTizenTube::ShowAlertDialog(
 }
 
 void H5vccTizenTube::SetAudioEnhancement(bool enabled,
-                                         int32_t bass,
-                                         int32_t clarity,
-                                         int32_t treble_restoration,
-                                         int32_t stereo_width) {
+                                         double preamp_db,
+                                         double bass_db,
+                                         double bass_hz,
+                                         double clarity_db,
+                                         double clarity_hz,
+                                         double treble_db,
+                                         double treble_hz,
+                                         double width_db) {
   // Cobalt runs as a single process, so the setting reaches the media
   // pipeline directly. It applies to the playing video right away.
   starboard::AudioEnhancerSettings settings;
   settings.enabled = enabled;
-  settings.bass = bass;
-  settings.clarity = clarity;
-  settings.treble_restoration = treble_restoration;
-  settings.stereo_width = stereo_width;
+  settings.preamp_db = static_cast<float>(preamp_db);
+  settings.bass_db = static_cast<float>(bass_db);
+  settings.bass_hz = static_cast<float>(bass_hz);
+  settings.clarity_db = static_cast<float>(clarity_db);
+  settings.clarity_hz = static_cast<float>(clarity_hz);
+  settings.treble_db = static_cast<float>(treble_db);
+  settings.treble_hz = static_cast<float>(treble_hz);
+  settings.width_db = static_cast<float>(width_db);
   starboard::SetAudioEnhancerSettings(settings);
+  LOG(INFO) << "[TizenTube audio] settings received from the page: "
+            << starboard::GetAudioEnhancerSettings().ToString();
 }
 
 void H5vccTizenTube::Trace(Visitor* visitor) const {
