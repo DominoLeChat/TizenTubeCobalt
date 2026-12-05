@@ -47,12 +47,15 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     bassHz: 'ttcAudioBassHz',
     clarityDb: 'ttcAudioClarityDb',
     clarityHz: 'ttcAudioClarityHz',
-    trebleDb: 'ttcAudioTrebleDb',
-    trebleHz: 'ttcAudioTrebleHz',
+    trebleLevel: 'ttcAudioTrebleLevel',
     widthDb: 'ttcAudioWidthDb',
     bestStream: 'ttcBestAudioStream'
   };
   var TREBLE_OFF = -60;
+  // Treble restoration, DSEE style: a single level from 0 (off) to +6, each
+  // step 3 dB more regenerated treble above a fixed 10 kHz.
+  var TREBLE_LEVEL_DB = [TREBLE_OFF, -24, -21, -18, -15, -12, -9];
+  var TREBLE_HZ = 10000;
   // Neutral defaults that suit any device: every boost at 0 dB, only a light
   // treble restoration. Everything else is left to the user.
   var DEFAULTS_VERSION = 2;
@@ -63,8 +66,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     ttcAudioBassHz: 80,
     ttcAudioClarityDb: 0,
     ttcAudioClarityHz: 3000,
-    ttcAudioTrebleDb: -18,
-    ttcAudioTrebleHz: 10000,
+    ttcAudioTrebleLevel: 2,
     ttcAudioWidthDb: 0,
     ttcBestAudioStream: true
   };
@@ -76,15 +78,16 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     ttcAudioClarityDb: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
     ttcAudioClarityHz: [1000, 1500, 2000, 2500, 3000, 3500, 4000, 5000, 6000,
                         8000],
-    ttcAudioTrebleDb: [TREBLE_OFF, -30, -27, -24, -21, -18, -15, -12, -9, -6,
-                       -3],
-    ttcAudioTrebleHz: [6000, 8000, 10000, 12000, 14000, 16000],
+    ttcAudioTrebleLevel: [0, 1, 2, 3, 4, 5, 6],
     ttcAudioWidthDb: [0, 1, 2, 3, 4, 5, 6, 8, 10, 12]
   };
 
   function formatDb(value) {
     if (value <= TREBLE_OFF) return 'Désactivé';
     return (value > 0 ? '+' : '') + String(value).replace('.', ',') + ' dB';
+  }
+  function formatLevel(value) {
+    return value === 0 ? 'Désactivé' : '+' + value;
   }
   function formatHz(value) {
     return value >= 1000 ? String(value / 1000).replace('.', ',') + ' kHz' :
@@ -143,8 +146,9 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
       number(config, KEYS.bassHz),
       number(config, KEYS.clarityDb),
       number(config, KEYS.clarityHz),
-      number(config, KEYS.trebleDb),
-      number(config, KEYS.trebleHz),
+      TREBLE_LEVEL_DB[Math.max(0, Math.min(6, Math.round(
+          number(config, KEYS.trebleLevel))))],
+      TREBLE_HZ,
       number(config, KEYS.widthDb)
     ];
     var signature = settings.join(',');
@@ -208,11 +212,9 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
                       'Filtre en cloche (Q 0,7) sur le haut-médium'),
             valueMenu('Clarté, fréquence', KEYS.clarityHz, formatHz,
                       'Fréquence centrale du filtre en cloche'),
-            valueMenu('Aigus recréés, niveau', KEYS.trebleDb, formatDb,
-                      'Niveau des harmoniques recréées, par rapport à la ' +
-                      'bande source (de 0,6× la fréquence jusqu\'à elle)'),
-            valueMenu('Aigus recréés, fréquence', KEYS.trebleHz, formatHz,
-                      'Au-dessus de cette fréquence, les aigus sont recréés'),
+            valueMenu('Aigus recréés', KEYS.trebleLevel, formatLevel,
+                      'Recrée les aigus coupés par la compression, ' +
+                      'comme le DSEE de Sony (+1 = léger, +6 = fort)'),
             valueMenu('Largeur stéréo', KEYS.widthDb, formatDb,
                       'Gain sur le signal latéral (G-D), stéréo uniquement')
           ],
