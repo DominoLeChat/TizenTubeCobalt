@@ -4038,8 +4038,8 @@ void Document::ImplicitClose() {
         ClassicScript::CreateUnspecifiedScript(
             String::FromUTF8(kTizenTubeAudioSettingsScript))
             ->RunScript(window);
-        // Debug overlay (effects, CPU, bitrates...), off by default. After
-        // the audio script, so that its settings entry comes below that one.
+        // Debug overlay (effects, CPU, bitrates...), off by default, shown
+        // from the player's settings panel.
         ClassicScript::CreateUnspecifiedScript(
             String::FromUTF8(kTizenTubeDebugOverlayScript))
             ->RunScript(window);

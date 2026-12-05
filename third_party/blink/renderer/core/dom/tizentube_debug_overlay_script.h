@@ -28,37 +28,23 @@ namespace blink {
 //  - CPU use of the app and of its busiest threads, core frequencies,
 //    temperature, memory.
 //
-// Switched on and off with "Surimpression de débogage" in the YouTube
-// settings page (right below "Amélioration du son"), stored like the audio
-// settings in the userscript's configuration ("ttcDebugOverlay"). From the
+// Shown and hidden with "Surimpression de débogage" in the player's settings
+// panel (like YouTube's "Stats for nerds"); off at each launch. From the
 // remote inspector: window.__ttcDebugOverlay.toggle() / .snapshot().
 //
 // Light: while it is hidden, it only counts the bytes the player appends to
-// its SourceBuffers and checks the setting once a second. Native values come
-// from h5vcc.tizentube.GetDebugStats() (see
+// its SourceBuffers. Native values come from h5vcc.tizentube.GetDebugStats()
+// (see
 // starboard/shared/starboard/player/filter/tizentube_debug_stats.h).
 //
-// Must run after the audio settings script and before the userscript, for
-// the order of the settings entries. Runs in the main world: it only builds
+// Runs in the main world: it only builds
 // DOM nodes (no innerHTML), so YouTube's Trusted Types policy is not an issue.
 inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
   'use strict';
   if (window.__ttcDebugOverlay) return;
 
   var nativeParse = JSON.parse;
-  var CONFIG_KEY = 'ytaf-configuration';
-  var KEY = 'ttcDebugOverlay';
-  var CATEGORY_ID = 'tizentube_debug_category';
   var REFRESH_MS = 1000;
-
-  function readConfig() {
-    try {
-      var config = nativeParse(window.localStorage[CONFIG_KEY]);
-      return config && typeof config === 'object' ? config : null;
-    } catch (e) {
-      return null;
-    }
-  }
 
   // ---------------------------------------------------------------------
   // Formats offered by YouTube (itag, declared bitrate), from the player
@@ -204,70 +190,10 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     return bytes * 8 / 10;
   }
 
-  // ---------------------------------------------------------------------
-  // Settings entry: "Débogage" below the audio entry, with an on/off option
-  // stored by the userscript in its configuration, like the audio settings.
-  function debugCategory() {
-    var title = 'Surimpression de débogage';
-    return {
-      settingCategoryCollectionRenderer: {
-        categoryId: CATEGORY_ID,
-        focused: false,
-        trackingParams: 'null',
-        items: [{
-          settingActionRenderer: {
-            title: {runs: [{text: title}]},
-            summary: {runs: [{text: 'Effets audio, CPU, mémoire, codecs, débits, images perdues'}]},
-            actionLabel: {runs: [{text: title}]},
-            serviceEndpoint: {
-              customAction: {
-                action: 'OPTIONS_SHOW',
-                parameters: {
-                  options: [{
-                    name: 'Afficher la surimpression de débogage',
-                    subtitle: 'En haut à droite, mise à jour chaque seconde',
-                    value: KEY
-                  }],
-                  selectedIndex: 0,
-                  update: false,
-                  menuId: 'ttc-debug-settings',
-                  menuHeader: 'Débogage'
-                }
-              }
-            },
-            itemId: 'tizentube_debug_open_action',
-            trackingParams: 'null',
-            thumbnail: {thumbnails: [
-              {url: 'https://www.gstatic.com/ytlr/img/parent_code.png'}]}
-          }
-        }]
-      }
-    };
-  }
-
-  function addToSettingsPage(response) {
-    if (!response || typeof response !== 'object' ||
-        !Array.isArray(response.items) || !response.title ||
-        !response.title.runs) {
-      return;
-    }
-    var position = -1;
-    for (var i = 0; i < response.items.length; i++) {
-      var category = response.items[i] &&
-                     response.items[i].settingCategoryCollectionRenderer;
-      if (!category) continue;
-      if (category.categoryId === CATEGORY_ID) return;
-      if (position < 0) position = 0;
-      if (category.categoryId === 'tizentube_audio_category') position = i + 1;
-    }
-    if (position >= 0) response.items.splice(position, 0, debugCategory());
-  }
-
   var previousParse = JSON.parse;
   JSON.parse = function() {
     var result = previousParse.apply(this, arguments);
     try {
-      addToSettingsPage(result);
       if (result && result.streamingData &&
           Array.isArray(result.streamingData.adaptiveFormats)) {
         rememberFormats(result.streamingData);
@@ -555,26 +481,85 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     lineNodes = [];
   }
 
-  // Follows the setting: the userscript stores it in localStorage when it is
-  // changed in the menu.
-  var lastRaw = null;
-  function syncWithSetting() {
-    var raw = window.localStorage[CONFIG_KEY];
-    if (raw === lastRaw) return;
-    lastRaw = raw;
-    var config = readConfig() || {};
-    if (config[KEY] === true) {
-      show();
-    } else {
-      hide();
+  // ---------------------------------------------------------------------
+  // Player shortcut: a "Surimpression de débogage" item in the player's
+  // settings panel (the popup with quality and speed), like YouTube's "Stats
+  // for nerds". Picking it shows or hides the overlay and closes the panel.
+  // Not stored: the overlay is off at each launch.
+  var PLAYER_ITEM_ID = 'ttc-debug-player-item';
+  var TOGGLE_COMMAND = 'ttcDebugOverlayToggle';
+
+  function addPlayerItem(command) {
+    var popup = command && command.openPopupAction;
+    if (!popup || popup.uniqueId !== 'playback-settings') return;
+    var list;
+    try {
+      list = popup.popup.overlaySectionRenderer.overlay.overlayTwoPanelRenderer
+                 .actionPanel.overlayPanelRenderer.content
+                 .overlayPanelItemListRenderer;
+    } catch (e) {
+      return;
+    }
+    if (!list || !Array.isArray(list.items)) return;
+    var subtitle = {simpleText: timer ? 'Affichée' : 'Masquée'};
+    for (var i = 0; i < list.items.length; i++) {
+      // The app may reuse the same popup command: refresh, don't duplicate.
+      if (list.items[i] && list.items[i].ttcDebugItem === PLAYER_ITEM_ID) {
+        list.items[i].compactLinkRenderer.subtitle = subtitle;
+        return;
+      }
+    }
+    var endpoint = {};
+    endpoint[TOGGLE_COMMAND] = true;
+    list.items.push({
+      ttcDebugItem: PLAYER_ITEM_ID,
+      compactLinkRenderer: {
+        title: {simpleText: 'Surimpression de débogage'},
+        subtitle: subtitle,
+        icon: {iconType: 'INFO'},
+        serviceEndpoint: endpoint
+      }
+    });
+  }
+
+  // Hooks the TV app's resolveCommand(), like the audio settings script and
+  // the userscript do. Whatever the order of the hooks, the item is added
+  // once (by id) and the toggle command, which only this hook knows, is
+  // passed on by the others until it gets here. The flags of the hook below
+  // are copied, so that the audio hook, which wants to stay outermost,
+  // doesn't wrap again because of this one.
+  function hookResolveCommand() {
+    var apps = window._yttv;
+    if (!apps) return;
+    for (var name in apps) {
+      var app = apps[name];
+      var instance = app && app.instance;
+      if (!instance || typeof instance.resolveCommand !== 'function') continue;
+      if (instance.resolveCommand.ttcDebugHooked) return;
+      var original = instance.resolveCommand;
+      var hooked = function(command, options) {
+        try {
+          if (command && command[TOGGLE_COMMAND]) {
+            window.__ttcDebugOverlay.toggle();
+            original.call(this, {signalAction: {signal: 'POPUP_BACK'}},
+                          options);
+            return true;
+          }
+          addPlayerItem(command);
+        } catch (e) {
+          console.warn('[TizenTube debug] menu hook:', e);
+        }
+        return original.apply(this, arguments);
+      };
+      for (var flag in original) {
+        if (/^ttc.*Hooked$/.test(flag)) hooked[flag] = original[flag];
+      }
+      hooked.ttcDebugHooked = true;
+      instance.resolveCommand = hooked;
+      return;
     }
   }
-  setInterval(syncWithSetting, 1000);
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', syncWithSetting);
-  } else {
-    syncWithSetting();
-  }
+  setInterval(hookResolveCommand, 500);
 
   window.__ttcDebugOverlay = {
     show: show,
