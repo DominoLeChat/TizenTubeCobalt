@@ -5,6 +5,15 @@
     <br>
 </p>
 
+> ### What's new in this fork
+>
+> - 🖥️ **Fixed on the 32-bit NVIDIA SHIELD TV (2019)**: no more frozen or glitching UI, and no black screen with Dolby Digital / passthrough audio.
+> - 🔄 **Background updates**: new versions are downloaded from this repository's releases while you watch, then installed in one click. No adb needed.
+> - ⚡ **Faster startup and smoother UI**: per-device performance tuning and a release (non-debuggable) build.
+> - 🔊 **Sound enhancement**: 10-band equalizer with presets, bass modes, dynamics, crossfeed and treble restoration, from the player's settings.
+> - 🎞️ **Better playback**: hardware VP9 preferred over software AV1, best AAC/Opus audio stream, and the right frame rate switch on "seamless only" TVs.
+> - 🐞 **Debug overlay**: codec, decoder, bitrates, dropped frames, picture/sound sync, audio chain, CPU, temperature and memory, from the player's settings.
+
 **TizenTube Cobalt** is an app based on [Cobalt](https://cobalt.dev) that enhances your favourite streaming website viewing experience by removing ads, adding [SponsorBlock](https://sponsor.ajay.app/) support, and providing useful features like video speed control.
 
 <details>
@@ -27,7 +36,7 @@ Cobalt is a lightweight, cross-platform application container and runtime for HT
 Get the latest release for your platform:
 
 <p align="left">
-    <a href="https://github.com/reisxd/TizenTubeCobalt/releases/latest">
+    <a href="https://github.com/DominoLeChat/TizenTubeCobalt/releases/latest">
         <picture>
             <img width="250px"
                 src=".github/assets/TizenTube Download Latest Release Button.png" />
@@ -35,15 +44,13 @@ Get the latest release for your platform:
     </a>
 </p>
 
-
-**AFTVNews code:** `6366500`
 > 💡 For a better experience, preferably use TizenTube Cobalt on a [**Google TV certified device.**](https://www.androidtv-guide.com/)
 
 ## ❓ How to Install
 
-1. Download the latest release from the link above.
+1. Download the latest release from the link above: `-arm.apk` for 32-bit devices (such as the 2019 SHIELD TV), `-arm64.apk` for 64-bit ones.
 2. Sideload or install the app on your device (using a file manager, ADB, or platform-specific method).
-3. Open the app and enjoy an enhanced streaming experience!
+3. Open the app and enjoy an enhanced streaming experience! Later versions are downloaded in the background and offered in one click.
 
 ## 🌐 Community & Support
 

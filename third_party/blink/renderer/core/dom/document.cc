@@ -4045,48 +4045,68 @@ void Document::ImplicitClose() {
             ->RunScript(window);
       }
 
-      // Point the userscript's built-in updater, which queries
-      // api.github.com/repos/reisxd/TizenTubeCobalt/releases, at the releases of
-      // this build's repository instead. Must run before the userscript.
+      // Glue between the userscript's built-in updater, which queries
+      // api.github.com/repos/reisxd/TizenTubeCobalt/releases/latest, and the
+      // app's background updater (TizenTubeUpdater.java):
+      // - the query goes to the releases of this build's repository;
+      // - the app downloads updates in the background, so the userscript's
+      //   "update available" menu is shown only once the APK is on the device
+      //   and its "Update now" button installs it at once. Until then the
+      //   query starts a background check and reports the running version as
+      //   the latest one, which also covers a fork with no release yet.
+      // Must run before the userscript.
       static constexpr char kTizenTubeUpstreamRepo[] = "reisxd/TizenTubeCobalt";
       static constexpr char kTizenTubeReleaseRepo[] = "DominoLeChat/TizenTubeCobalt";
-      if (window &&
-          std::string_view(kTizenTubeReleaseRepo) != kTizenTubeUpstreamRepo) {
+      if (window) {
         std::string updater_patch =
             std::string(R"((function() {
   const from = 'api.github.com/repos/)") + kTizenTubeUpstreamRepo +
             R"(/';
   const to = 'api.github.com/repos/)" + kTizenTubeReleaseRepo + R"(/';
   const originalFetch = window.fetch;
+  const updater = function(command) {
+    try {
+      return window.h5vcc.tizentube.InstallAppFromURL(command) === true;
+    } catch (e) {
+      return false;
+    }
+  };
+  const upToDate = function() {
+    let version = '';
+    try {
+      version = window.h5vcc.tizentube.GetVersion();
+    } catch (e) {}
+    return new Response(JSON.stringify({
+      tag_name: 'v' + version,
+      published_at: new Date().toISOString(),
+      body: '',
+      // The updater looks up its asset before comparing versions, so the
+      // placeholder needs one asset per architecture.
+      assets: ['arm64.apk', 'arm.apk'].map(function(name) {
+        return {
+          name: 'TizenTubeCobalt-v' + version + '-' + name,
+          browser_download_url: 'https://github.com/' + to.split('/')[2] +
+              '/' + to.split('/')[3] + '/releases'
+        };
+      })
+    }), {status: 200, headers: {'Content-Type': 'application/json'}});
+  };
   window.fetch = function(input, init) {
     if (typeof input !== 'string' || input.indexOf(from) === -1) {
       return originalFetch.call(this, input, init);
     }
     input = input.replace(from, to);
+    if (input.indexOf('/releases/latest') === -1) {
+      return originalFetch.call(this, input, init);
+    }
+    if (!updater('tizentube-updater:ready')) {
+      updater('tizentube-updater:check');
+      return Promise.resolve(upToDate());
+    }
     return originalFetch.call(this, input, init).then(function(response) {
-      // A fork with no published release yet answers 404 here. Report the
-      // running version as the latest one instead of a failed update check.
-      if (response.status !== 404 || input.indexOf('/releases/latest') === -1) {
-        return response;
-      }
-      let version = '';
-      try {
-        version = window.h5vcc.tizentube.GetVersion();
-      } catch (e) {}
-      return new Response(JSON.stringify({
-        tag_name: 'v' + version,
-        published_at: new Date().toISOString(),
-        body: '',
-        // The updater looks up its asset before comparing versions, so the
-        // placeholder needs one asset per architecture.
-        assets: ['arm64.apk', 'arm.apk'].map(function(name) {
-          return {
-            name: 'TizenTubeCobalt-v' + version + '-' + name,
-            browser_download_url: 'https://github.com/' + to.split('/')[2] +
-                '/' + to.split('/')[3] + '/releases'
-          };
-        })
-      }), {status: 200, headers: {'Content-Type': 'application/json'}});
+      return response.ok ? response : upToDate();
+    }, function() {
+      return upToDate();
     });
   };
 })();)";

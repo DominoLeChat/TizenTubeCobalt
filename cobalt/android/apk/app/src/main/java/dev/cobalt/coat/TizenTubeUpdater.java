@@ -1,0 +1,583 @@
+// Copyright 2026 The Cobalt Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package dev.cobalt.coat;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.media.AudioManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Process;
+import android.os.SystemClock;
+import android.util.Log;
+import androidx.annotation.Nullable;
+import androidx.core.content.FileProvider;
+import dev.cobalt.util.ReleaseVersions;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.lang.ref.WeakReference;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * Background updater for TizenTube Cobalt.
+ *
+ * <p>Some time after startup (never during it), and then every few hours while the app runs, it
+ * asks GitHub for the latest release of {@link #RELEASE_REPO}. When that release is newer than
+ * the installed version, it downloads the APK of the installed architecture in the background,
+ * checks it (size, package name, version code) and then offers it in a dialog with an "Install"
+ * button, which opens the system package installer directly: no adb and no waiting.
+ *
+ * <p>The TizenTube userscript keeps its own update menu: Document::ImplicitClose() asks this class
+ * (through h5vcc.tizentube.InstallAppFromURL with the {@code tizentube-updater:} URLs below)
+ * whether an update is already downloaded, and the userscript's "Update now" button installs that
+ * file at once instead of downloading it again.
+ *
+ * <p>Logcat tag: TTUpdater.
+ */
+public final class TizenTubeUpdater {
+  private static final String TAG = "TTUpdater";
+
+  /** GitHub repository whose releases are installed. Keep in sync with document.cc. */
+  public static final String RELEASE_REPO = "DominoLeChat/TizenTubeCobalt";
+
+  private static final String LATEST_RELEASE_API =
+      "https://api.github.com/repos/" + RELEASE_REPO + "/releases/latest";
+
+  /** h5vcc.tizentube.InstallAppFromURL() commands used by the userscript glue in document.cc. */
+  public static final String COMMAND_READY = "tizentube-updater:ready";
+
+  public static final String COMMAND_CHECK = "tizentube-updater:check";
+
+  /** First check after startup: late enough not to compete with the app's own startup. */
+  private static final long FIRST_CHECK_DELAY_MS = 45_000;
+
+  /** Later checks while the app keeps running (TV apps can stay alive for days). */
+  private static final long PERIODIC_CHECK_MS = 6 * 60 * 60 * 1000L;
+
+  /** No two GitHub queries closer than this, whatever asks for them. */
+  private static final long MIN_CHECK_INTERVAL_MS = 30 * 60 * 1000L;
+
+  /** While audio plays, the install dialog waits and asks again this much later. */
+  private static final long PROMPT_RETRY_MS = 60_000;
+
+  /** Delay before offering an update that was downloaded during an earlier run. */
+  private static final long STARTUP_PROMPT_DELAY_MS = 20_000;
+
+  /** After "Later", the update is offered again when the app comes back after this long. */
+  private static final long REPROMPT_AFTER_MS = 12 * 60 * 60 * 1000L;
+
+  private static final int CONNECT_TIMEOUT_MS = 15_000;
+  private static final int READ_TIMEOUT_MS = 30_000;
+
+  private static final String PREFS = "tizentube_updater";
+  private static final String PREF_LAST_CHECK = "last_check_ms";
+
+  private static TizenTubeUpdater sInstance;
+
+  private final Context mAppContext;
+  private final Handler mMainHandler = new Handler(Looper.getMainLooper());
+  private final ScheduledExecutorService mExecutor;
+  private final File mUpdateDir;
+  private final long mCreatedAtMs = SystemClock.elapsedRealtime();
+
+  private WeakReference<Activity> mActivity = new WeakReference<>(null);
+  private final Runnable mPromptRunnable = this::maybePrompt;
+  private boolean mStarted;
+  private long mLastPromptMs;
+  private volatile boolean mUserscriptOffered;
+  @Nullable private AlertDialog mDialog;
+
+  /** Downloaded and verified update, or null. Guarded by this. */
+  @Nullable private Ready mReady;
+
+  /** Download URL the userscript asked to install while the download was still running. */
+  @Nullable private volatile String mInstallWhenReady;
+
+  private static final class Ready {
+    final File file;
+    final String version;
+    final String url;
+
+    Ready(File file, String version, String url) {
+      this.file = file;
+      this.version = version;
+      this.url = url;
+    }
+  }
+
+  public static synchronized TizenTubeUpdater getInstance(Context context) {
+    if (sInstance == null) {
+      sInstance = new TizenTubeUpdater(context.getApplicationContext());
+    }
+    return sInstance;
+  }
+
+  private TizenTubeUpdater(Context appContext) {
+    mAppContext = appContext;
+    mUpdateDir = new File(appContext.getFilesDir(), "updates");
+    mExecutor =
+        Executors.newSingleThreadScheduledExecutor(
+            r -> {
+              Thread t =
+                  new Thread(
+                      () -> {
+                        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
+                        r.run();
+                      },
+                      "TTUpdater");
+              t.setDaemon(true);
+              return t;
+            });
+  }
+
+  /** Called from CobaltActivity.onStart(). */
+  public void onActivityStarted(Activity activity) {
+    mActivity = new WeakReference<>(activity);
+    if (!mStarted) {
+      mStarted = true;
+      // Everything below runs off the UI thread and after the app has started.
+      mExecutor.execute(this::restoreDownloadedUpdate);
+      mExecutor.scheduleWithFixedDelay(
+          () -> check(false), FIRST_CHECK_DELAY_MS, PERIODIC_CHECK_MS, TimeUnit.MILLISECONDS);
+    }
+    if (mInstallWhenReady == null) {
+      // At startup, or back from the background: offer the update if one is waiting.
+      schedulePrompt(STARTUP_PROMPT_DELAY_MS);
+    }
+  }
+
+  /** Called from CobaltActivity.onStop(). */
+  public void onActivityStopped(Activity activity) {
+    if (mActivity.get() == activity) {
+      mMainHandler.removeCallbacks(mPromptRunnable);
+      if (mDialog != null) {
+        // Not answered: offer it again when the app comes back.
+        dismissDialog();
+        mLastPromptMs = 0;
+      }
+    }
+  }
+
+  /**
+   * Handles h5vcc.tizentube.InstallAppFromURL(). Returns, for {@link #COMMAND_READY}, whether a
+   * downloaded update is ready to install; true otherwise when the request was accepted.
+   */
+  public boolean handleInstallRequest(String url) {
+    if (url == null || url.isEmpty()) {
+      return false;
+    }
+    if (COMMAND_READY.equals(url)) {
+      boolean ready = getReady() != null;
+      if (ready) {
+        // The userscript shows its own update menu; don't show ours on top of it.
+        mUserscriptOffered = true;
+      }
+      return ready;
+    }
+    if (COMMAND_CHECK.equals(url)) {
+      // The userscript asks a few seconds after startup: keep the startup free of updater
+      // traffic and check once FIRST_CHECK_DELAY_MS has passed.
+      long sinceStart = SystemClock.elapsedRealtime() - mCreatedAtMs;
+      mExecutor.schedule(
+          () -> check(false),
+          Math.max(0, FIRST_CHECK_DELAY_MS - sinceStart),
+          TimeUnit.MILLISECONDS);
+      return true;
+    }
+    Ready ready = getReady();
+    if (ready != null && (url.equals(ready.url) || isSameRelease(url, ready.version))) {
+      mMainHandler.post(() -> launchInstaller(ready.file));
+      return true;
+    }
+    // Not downloaded yet: download now, then open the installer as soon as it is ready.
+    mInstallWhenReady = url;
+    mExecutor.execute(() -> check(true));
+    return true;
+  }
+
+  private static boolean isSameRelease(String url, String version) {
+    return url.contains("/v" + version + "/") || url.contains("-v" + version + "-");
+  }
+
+  private synchronized Ready getReady() {
+    if (mReady != null && !mReady.file.isFile()) {
+      mReady = null;
+    }
+    return mReady;
+  }
+
+  private synchronized void setReady(@Nullable Ready ready) {
+    mReady = ready;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Background work (mExecutor thread).
+
+  /** Finds an update downloaded during an earlier run, and removes the stale ones. */
+  private void restoreDownloadedUpdate() {
+    // Leftover of the previous updater, which downloaded to files/downloaded_app.apk.
+    new File(mAppContext.getFilesDir(), "downloaded_app.apk").delete();
+    File[] files = mUpdateDir.listFiles();
+    if (files == null) {
+      return;
+    }
+    String current = installedVersionName();
+    for (File f : files) {
+      String version = versionFromFileName(f.getName());
+      if (version != null
+          && f.getName().endsWith(".apk")
+          && getReady() == null
+          && ReleaseVersions.isNewer(version, current)
+          && verifyApk(f, version)) {
+        Log.i(TAG, "Update " + version + " downloaded earlier is ready to install");
+        setReady(new Ready(f, version, ""));
+      } else {
+        // Installed already, partial download or invalid file.
+        f.delete();
+      }
+    }
+  }
+
+  /** Asks GitHub for the latest release and downloads it if it is newer. */
+  private void check(boolean userRequested) {
+    try {
+      SharedPreferences prefs = mAppContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+      long now = System.currentTimeMillis();
+      long last = prefs.getLong(PREF_LAST_CHECK, 0);
+      if (!userRequested && now - last >= 0 && now - last < MIN_CHECK_INTERVAL_MS) {
+        Log.i(TAG, "Last update check was less than 30 minutes ago, skipping");
+        return;
+      }
+      prefs.edit().putLong(PREF_LAST_CHECK, now).apply();
+
+      JSONObject release = new JSONObject(httpGetString(LATEST_RELEASE_API));
+      String tag = release.optString("tag_name", "");
+      String current = installedVersionName();
+      if (!ReleaseVersions.isNewer(tag, current)) {
+        Log.i(TAG, "Up to date (installed " + current + ", latest release " + tag + ")");
+        mInstallWhenReady = null;
+        return;
+      }
+      String version = tag.startsWith("v") ? tag.substring(1) : tag;
+      Ready ready = getReady();
+      if (ready != null && ready.version.equals(version)) {
+        onUpdateReady(ready);
+        return;
+      }
+
+      JSONArray assets = release.optJSONArray("assets");
+      List<String> names = new ArrayList<>();
+      for (int i = 0; assets != null && i < assets.length(); i++) {
+        names.add(assets.getJSONObject(i).optString("name", ""));
+      }
+      boolean is64Bit = Process.is64Bit();
+      int index = ReleaseVersions.pickAsset(names, is64Bit);
+      if (index < 0) {
+        Log.w(TAG, "Release " + tag + " has no " + (is64Bit ? "arm64" : "arm") + " APK");
+        return;
+      }
+      JSONObject asset = assets.getJSONObject(index);
+      String url = asset.getString("browser_download_url");
+      long size = asset.optLong("size", -1);
+
+      File apk = download(url, size, version, is64Bit);
+      if (apk == null) {
+        return;
+      }
+      if (!verifyApk(apk, version)) {
+        apk.delete();
+        return;
+      }
+      deleteOtherUpdates(apk);
+      Ready downloaded = new Ready(apk, version, url);
+      setReady(downloaded);
+      Log.i(TAG, "Update " + version + " downloaded and verified: " + apk);
+      onUpdateReady(downloaded);
+    } catch (Exception e) {
+      Log.w(TAG, "Update check failed: " + e);
+    }
+  }
+
+  private void onUpdateReady(Ready ready) {
+    if (mInstallWhenReady != null) {
+      mInstallWhenReady = null;
+      mMainHandler.post(() -> launchInstaller(ready.file));
+    } else {
+      mMainHandler.post(mPromptRunnable);
+    }
+  }
+
+  @Nullable
+  private File download(String url, long expectedSize, String version, boolean is64Bit)
+      throws IOException {
+    if (!mUpdateDir.isDirectory() && !mUpdateDir.mkdirs()) {
+      throw new IOException("Cannot create " + mUpdateDir);
+    }
+    String name = "TizenTubeCobalt-v" + version + "-" + (is64Bit ? "arm64" : "arm") + ".apk";
+    File target = new File(mUpdateDir, name);
+    File partial = new File(mUpdateDir, name + ".part");
+    partial.delete();
+    Log.i(TAG, "Downloading " + url);
+    HttpURLConnection conn = open(url);
+    long total = 0;
+    try (InputStream in = conn.getInputStream();
+        OutputStream out = new FileOutputStream(partial)) {
+      byte[] buffer = new byte[64 * 1024];
+      int n;
+      while ((n = in.read(buffer)) != -1) {
+        out.write(buffer, 0, n);
+        total += n;
+      }
+    } finally {
+      conn.disconnect();
+    }
+    if (total == 0 || (expectedSize > 0 && total != expectedSize)) {
+      Log.w(TAG, "Incomplete download: " + total + " of " + expectedSize + " bytes");
+      partial.delete();
+      return null;
+    }
+    target.delete();
+    if (!partial.renameTo(target)) {
+      partial.delete();
+      throw new IOException("Cannot rename " + partial);
+    }
+    return target;
+  }
+
+  /** The APK must be this app, in the expected and a higher version. */
+  private boolean verifyApk(File apk, String version) {
+    PackageManager pm = mAppContext.getPackageManager();
+    PackageInfo info = pm.getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+    if (info == null) {
+      Log.w(TAG, apk + " is not a valid APK");
+      return false;
+    }
+    if (!mAppContext.getPackageName().equals(info.packageName)) {
+      Log.w(TAG, apk + " is for another app: " + info.packageName);
+      return false;
+    }
+    long installedCode = installedVersionCode();
+    long apkCode = versionCodeOf(info);
+    if (apkCode <= installedCode) {
+      Log.w(TAG, apk + " has version code " + apkCode + ", installed " + installedCode);
+      return false;
+    }
+    if (info.versionName != null && !info.versionName.equals(version)) {
+      Log.w(TAG, apk + " is version " + info.versionName + ", expected " + version);
+      return false;
+    }
+    return true;
+  }
+
+  private void deleteOtherUpdates(File keep) {
+    File[] files = mUpdateDir.listFiles();
+    if (files == null) {
+      return;
+    }
+    for (File f : files) {
+      if (!f.equals(keep)) {
+        f.delete();
+      }
+    }
+  }
+
+  @Nullable
+  private static String versionFromFileName(String name) {
+    // TizenTubeCobalt-vX.Y.Z-arm.apk
+    int start = name.indexOf("-v");
+    int end = name.indexOf('-', start + 2);
+    if (start < 0 || end < 0) {
+      return null;
+    }
+    String version = name.substring(start + 2, end);
+    return ReleaseVersions.parse(version) != null ? version : null;
+  }
+
+  private static HttpURLConnection open(String url) throws IOException {
+    HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+    conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+    conn.setReadTimeout(READ_TIMEOUT_MS);
+    conn.setInstanceFollowRedirects(true);
+    conn.setRequestProperty("User-Agent", "TizenTubeCobalt-Updater");
+    conn.setRequestProperty("Accept", "application/vnd.github+json, application/octet-stream");
+    int code = conn.getResponseCode();
+    if (code != HttpURLConnection.HTTP_OK) {
+      conn.disconnect();
+      throw new IOException("HTTP " + code + " for " + url);
+    }
+    return conn;
+  }
+
+  private static String httpGetString(String url) throws IOException {
+    HttpURLConnection conn = open(url);
+    try (InputStream in = conn.getInputStream()) {
+      java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+      byte[] buffer = new byte[8192];
+      int n;
+      while ((n = in.read(buffer)) != -1) {
+        out.write(buffer, 0, n);
+      }
+      return new String(out.toByteArray(), StandardCharsets.UTF_8);
+    } finally {
+      conn.disconnect();
+    }
+  }
+
+  private String installedVersionName() {
+    try {
+      String name =
+          mAppContext
+              .getPackageManager()
+              .getPackageInfo(mAppContext.getPackageName(), 0)
+              .versionName;
+      return name != null ? name : "";
+    } catch (PackageManager.NameNotFoundException e) {
+      return "";
+    }
+  }
+
+  private long installedVersionCode() {
+    try {
+      return versionCodeOf(
+          mAppContext.getPackageManager().getPackageInfo(mAppContext.getPackageName(), 0));
+    } catch (PackageManager.NameNotFoundException e) {
+      return Long.MAX_VALUE;
+    }
+  }
+
+  @SuppressWarnings("deprecation")
+  private static long versionCodeOf(PackageInfo info) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      return info.getLongVersionCode();
+    }
+    return info.versionCode;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // UI (main thread).
+
+  private void schedulePrompt(long delayMs) {
+    mMainHandler.removeCallbacks(mPromptRunnable);
+    mMainHandler.postDelayed(mPromptRunnable, delayMs);
+  }
+
+  private void maybePrompt() {
+    Ready ready = getReady();
+    Activity activity = mActivity.get();
+    if (ready == null || mUserscriptOffered || mDialog != null) {
+      return;
+    }
+    long now = System.currentTimeMillis();
+    if (mLastPromptMs != 0 && now - mLastPromptMs < REPROMPT_AFTER_MS) {
+      return;
+    }
+    if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+      return; // onActivityStarted() asks again.
+    }
+    if (isBusy(activity) || !activity.hasWindowFocus()) {
+      // Never interrupt a video or another dialog: ask again later.
+      schedulePrompt(PROMPT_RETRY_MS);
+      return;
+    }
+    mLastPromptMs = now;
+    boolean fr = Locale.getDefault().getLanguage().equals("fr");
+    String title = fr ? "Mise à jour prête" : "Update ready";
+    String message =
+        fr
+            ? "TizenTube Cobalt "
+                + ready.version
+                + " a été téléchargée en arrière-plan.\n\nVersion installée : "
+                + installedVersionName()
+                + "\n\nL'installation prend quelques secondes, puis relancez l'application."
+            : "TizenTube Cobalt "
+                + ready.version
+                + " was downloaded in the background.\n\nInstalled version: "
+                + installedVersionName()
+                + "\n\nInstalling takes a few seconds; then open the app again.";
+    try {
+      mDialog =
+          new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+              .setTitle(title)
+              .setMessage(message)
+              .setPositiveButton(
+                  fr ? "Installer" : "Install", (d, w) -> launchInstaller(ready.file))
+              .setNegativeButton(fr ? "Plus tard" : "Later", (d, w) -> d.dismiss())
+              .setOnDismissListener(d -> mDialog = null)
+              .create();
+      mDialog.show();
+      mDialog.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus();
+    } catch (RuntimeException e) {
+      Log.w(TAG, "Cannot show the update dialog: " + e);
+      mDialog = null;
+    }
+  }
+
+  /** True while audio plays (a video is running): the dialog would interrupt it. */
+  private static boolean isBusy(Activity activity) {
+    AudioManager am = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
+    return am != null && am.isMusicActive();
+  }
+
+  private void dismissDialog() {
+    if (mDialog != null) {
+      try {
+        mDialog.dismiss();
+      } catch (RuntimeException e) {
+        // The window is already gone.
+      }
+      mDialog = null;
+    }
+  }
+
+  private void launchInstaller(File apk) {
+    try {
+      Uri uri =
+          FileProvider.getUriForFile(
+              mAppContext, mAppContext.getPackageName() + ".fileprovider", apk);
+      Intent intent = new Intent(Intent.ACTION_VIEW);
+      intent.setDataAndType(uri, "application/vnd.android.package-archive");
+      intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+      Activity activity = mActivity.get();
+      if (activity != null && !activity.isFinishing()) {
+        activity.startActivity(intent);
+      } else {
+        mAppContext.startActivity(intent);
+      }
+      Log.i(TAG, "Package installer opened for " + apk.getName());
+    } catch (RuntimeException e) {
+      Log.e(TAG, "Failed to open the package installer", e);
+    }
+  }
+}

@@ -10,8 +10,8 @@ declare_args() {
   # release tag (without the leading "v") with version_name, so release builds
   # set these from the tag (see .github/workflows/tizentube_apk.yaml).
   # version_code must grow with every release for Android to accept the update.
-  tizentube_version_name = "2.0.3"
-  tizentube_version_code = "203"
+  tizentube_version_name = "2.0.7"
+  tizentube_version_code = "20007"
 }
 
 java_cpp_template("cobalt_build_info_srcjar") {
@@ -175,6 +175,7 @@ android_library("cobalt_main_java") {
     "apk/app/src/main/java/dev/cobalt/coat/NetworkStatus.java",
     "apk/app/src/main/java/dev/cobalt/coat/NullCobaltFactory.java",
     "apk/app/src/main/java/dev/cobalt/coat/ResourceOverlay.java",
+    "apk/app/src/main/java/dev/cobalt/coat/TizenTubeUpdater.java",
     "apk/app/src/main/java/dev/cobalt/coat/javabridge/AmatiDeviceInspector.java",
     "apk/app/src/main/java/dev/cobalt/coat/javabridge/CobaltJavaScriptAndroidObject.java",
     "apk/app/src/main/java/dev/cobalt/coat/javabridge/CobaltJavaScriptInterface.java",
@@ -207,6 +208,7 @@ android_library("cobalt_main_java") {
     "apk/app/src/main/java/dev/cobalt/util/JavaSwitches.java",
     "apk/app/src/main/java/dev/cobalt/util/Log.java",
     "apk/app/src/main/java/dev/cobalt/util/PerformanceProfile.java",
+    "apk/app/src/main/java/dev/cobalt/util/ReleaseVersions.java",
     "apk/app/src/main/java/dev/cobalt/util/SynchronizedHolder.java",
     "apk/app/src/main/java/dev/cobalt/util/SystemPropertiesHelper.java",
   ]
@@ -401,6 +403,7 @@ robolectric_binary("cobalt_coat_junit_tests") {
     "apk/app/src/test/java/dev/cobalt/util/DeviceUtilTest.java",
     "apk/app/src/test/java/dev/cobalt/util/JavaSwitchesTest.java",
     "apk/app/src/test/java/dev/cobalt/util/PerformanceProfileTest.java",
+    "apk/app/src/test/java/dev/cobalt/util/ReleaseVersionsTest.java",
     "apk/app/src/test/java/dev/cobalt/util/StartupGuardTest.java",
   ]
   deps = [
