@@ -24,6 +24,7 @@
 #include "starboard/common/check_op.h"
 #include "starboard/common/log.h"
 #include "starboard/shared/starboard/features.h"
+#include "starboard/shared/starboard/player/filter/tizentube_debug_stats.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 namespace starboard {
@@ -137,6 +138,13 @@ void VideoRenderAlgorithmAndroid::Render(
       frames->pop_front();
       ++dropped_frames_;
     } else if (early_us < kBufferReadyThreshold) {
+      if (TizenTubeDebugStats::IsEnabled()) {
+        // Shown at the adjusted time, or right away if that has passed;
+        // ideally at the audio clock's time.
+        TizenTubeDebugStats::ReportVideoFrameRelease(
+            unadjusted_frame_release_time_ns,
+            std::max<int64_t>(adjusted_release_time_ns, system_time_ns));
+      }
       [[maybe_unused]] auto status =
           draw_frame_cb(frames->front(), adjusted_release_time_ns);
       SB_DCHECK_EQ(status, VideoRendererSink::kReleased);

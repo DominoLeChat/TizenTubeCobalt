@@ -315,6 +315,28 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
             total: video.webkitDecodedFrameCount || 0};
   }
 
+  // Picture vs sound: how far the frames shown lag (+) or lead (-) the
+  // audio clock, before the TV's own processing.
+  function syncLine(nv, video) {
+    if (nv.tunnel) {
+      return ['  Synchro image/son : gérée par le matériel (tunnel)'];
+    }
+    if (!(nv.syncFrames > 0)) {
+      return ['  Synchro image/son : ' +
+              (video.paused ? 'en pause' : 'non mesurée')];
+    }
+    var average = nv.avOffsetMs;
+    var worst = nv.avWorstMs;
+    var sign = function(v) { return (v > 0 ? '+' : '') + fixed(v, 1); };
+    var off = Math.max(Math.abs(average), Math.abs(worst) / 2);
+    return ['  Synchro image/son ' + sign(average) + ' ms (pire ' +
+            sign(worst) + ' ms' +
+            (nv.avLateFrames ? ', ' + nv.avLateFrames + ' images en retard' :
+                               '') + ')',
+            off >= 40 ? BAD : off >= 16 || nv.avLateFrames > 0 ? WARN :
+                              NORMAL];
+  }
+
   function collect() {
     var now = Date.now();
     var n = nativeStats() || {};
@@ -355,6 +377,7 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
         lines.push(['  Sortie ' + nv.outputMode +
                     (nv.tunnel ? ' · mode tunnel' : '')]);
       }
+      lines.push(syncLine(nv, video));
       lines.push(['  Débit ' + rate(mediaBitrate(vinfo)) +
                   (vformat && vformat.bitrate ?
                        ' (annoncé ' + rate(vformat.bitrate) + ')' : '') +

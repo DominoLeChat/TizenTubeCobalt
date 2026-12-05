@@ -56,6 +56,12 @@ struct State {
   int64_t processing_ns = 0;
   double audio_seconds = 0;
   int64_t buffers = 0;
+  // Picture vs sound offset of the frames shown since the last ToJson().
+  int64_t av_frames = 0;
+  int64_t av_sum_us = 0;
+  int64_t av_worst_us = 0;
+  int64_t av_late_frames = 0;
+
   // Since the start of the process. Atomic: reported from the audio sink's
   // real-time callback, which must never wait for |mutex|.
   std::atomic<int64_t> underflows{0};
@@ -431,6 +437,23 @@ void TizenTubeDebugStats::ReportAudioProcessing(float peak_in,
 }
 
 // static
+void TizenTubeDebugStats::ReportVideoFrameRelease(int64_t ideal_release_ns,
+                                                  int64_t actual_release_ns) {
+  const int64_t offset_us = (actual_release_ns - ideal_release_ns) / 1000;
+  State& state = GetState();
+  std::lock_guard lock(state.mutex);
+  ++state.av_frames;
+  state.av_sum_us += offset_us;
+  if (std::llabs(offset_us) > std::llabs(state.av_worst_us)) {
+    state.av_worst_us = offset_us;
+  }
+  // Over half a 60 Hz frame late.
+  if (offset_us > 8000) {
+    ++state.av_late_frames;
+  }
+}
+
+// static
 void TizenTubeDebugStats::ReportAudioUnderflow() {
   GetState().underflows.fetch_add(1, std::memory_order_relaxed);
 }
@@ -574,6 +597,20 @@ std::string TizenTubeDebugStats::ToJson(const std::string& effects_settings) {
       AppendString(&out, state.video_output_mode);
       AppendKey(&out, "tunnel", &video_first);
       out.append(state.video_tunnel ? "true" : "false");
+      AppendKey(&out, "syncFrames", &video_first);
+      AppendNumber(&out, static_cast<double>(state.av_frames), 0);
+      if (state.av_frames > 0) {
+        AppendKey(&out, "avOffsetMs", &video_first);
+        AppendNumber(
+            &out, static_cast<double>(state.av_sum_us) / state.av_frames / 1000,
+            1);
+        AppendKey(&out, "avWorstMs", &video_first);
+        AppendNumber(&out, static_cast<double>(state.av_worst_us) / 1000, 1);
+        AppendKey(&out, "avLateFrames", &video_first);
+        AppendNumber(&out, static_cast<double>(state.av_late_frames), 0);
+      }
+      state.av_frames = state.av_sum_us = state.av_worst_us = 0;
+      state.av_late_frames = 0;
       out.append("}");
     }
   }

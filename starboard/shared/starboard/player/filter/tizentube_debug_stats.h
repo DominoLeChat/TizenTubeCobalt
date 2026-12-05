@@ -63,6 +63,13 @@ class TizenTubeDebugStats {
                                     int frames,
                                     int sample_rate);
 
+  // A video frame was handed to the display at |actual_release_ns|, while
+  // the audio clock wanted it at |ideal_release_ns| (system nanoseconds).
+  // The difference is how far the picture lags (> 0) or leads (< 0) the
+  // sound, before the TV's own processing. Only call when IsEnabled().
+  static void ReportVideoFrameRelease(int64_t ideal_release_ns,
+                                      int64_t actual_release_ns);
+
   // The PCM audio sink ran out of audio while playing (a dropout).
   static void ReportAudioUnderflow();
 
