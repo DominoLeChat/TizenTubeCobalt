@@ -53,14 +53,17 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     bestStream: 'ttcBestAudioStream'
   };
   var TREBLE_OFF = -60;
+  // Neutral defaults that suit any device: every boost at 0 dB, only a light
+  // treble restoration. Everything else is left to the user.
+  var DEFAULTS_VERSION = 2;
   var DEFAULTS = {
-    ttcAudioEnabled: false,
+    ttcAudioEnabled: true,
     ttcAudioPreampDb: 0,
-    ttcAudioBassDb: 6,
+    ttcAudioBassDb: 0,
     ttcAudioBassHz: 80,
-    ttcAudioClarityDb: 3,
+    ttcAudioClarityDb: 0,
     ttcAudioClarityHz: 3000,
-    ttcAudioTrebleDb: -15,
+    ttcAudioTrebleDb: -18,
     ttcAudioTrebleHz: 10000,
     ttcAudioWidthDb: 0,
     ttcBestAudioStream: true
@@ -102,11 +105,17 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   (function seedDefaults() {
     var config = readConfig() || {};
     var changed = false;
+    // Defaults changed: reset the audio settings once to the new ones.
+    var reset = !(Number(config.ttcAudioDefaultsVersion) >= DEFAULTS_VERSION);
     for (var key in DEFAULTS) {
-      if (config[key] === undefined) {
+      if (config[key] === undefined || (reset && key !== KEYS.bestStream)) {
         config[key] = DEFAULTS[key];
         changed = true;
       }
+    }
+    if (reset) {
+      config.ttcAudioDefaultsVersion = DEFAULTS_VERSION;
+      changed = true;
     }
     if (changed) {
       try {
@@ -279,6 +288,8 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
       // The app may reuse the same popup command: refresh, don't duplicate.
       if (list.items[i] && list.items[i].ttcAudioItem === PLAYER_ITEM_ID) {
         list.items[i].compactLinkRenderer.subtitle = {simpleText: subtitle};
+        list.items[i].compactLinkRenderer.serviceEndpoint = {
+          commandExecutorCommand: {commands: [audioMenu()]}};
         return;
       }
     }
@@ -295,37 +306,85 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     list.items.splice(Math.min(2, list.items.length), 0, item);
   }
 
+  // Menu labels show the current values, so the menu must be rebuilt every
+  // time it is shown. The userscript renders OPTIONS_SHOW menus from the
+  // options they carry and keeps the rendered popup on a stack, so:
+  //  - every OPTIONS_SHOW of the audio menu that goes through
+  //    resolveCommand() gets fresh options;
+  //  - after a value is picked in a submenu, instead of re-rendering the
+  //    submenu, go back to the audio menu and refresh it in place, with the
+  //    focus on the setting that was changed.
+  var MENU_ID = 'ttc-audio-settings';
+  var SUBMENU_PREFIX = 'ttc-audio-ttcAudio';
+
+  function freshMenuCommand(update, selectedIndex) {
+    var command = audioMenu();
+    command.customAction.parameters.update = update;
+    command.customAction.parameters.selectedIndex = selectedIndex || 0;
+    return command;
+  }
+
+  function refreshMenuCommands(command) {
+    if (!command) return;
+    var action = command.customAction;
+    if (action && action.action === 'OPTIONS_SHOW' && action.parameters &&
+        action.parameters.menuId === MENU_ID) {
+      action.parameters.options = audioMenu().customAction.parameters.options;
+    }
+    var executor = command.commandExecutorCommand;
+    if (executor && Array.isArray(executor.commands)) {
+      executor.commands.forEach(refreshMenuCommands);
+    }
+  }
+
+  // Index of the parent menu option that opens |submenuId|.
+  function optionIndex(submenuId) {
+    var options = audioMenu().customAction.parameters.options;
+    for (var i = 0; i < options.length; i++) {
+      if (options[i].menuId === submenuId) return i;
+    }
+    return 0;
+  }
+
   function hookResolveCommand() {
     var apps = window._yttv;
-    if (!apps) return false;
+    if (!apps) return;
     for (var name in apps) {
       var app = apps[name];
       var instance = app && app.instance;
       if (!instance || typeof instance.resolveCommand !== 'function') continue;
-      if (instance.resolveCommand.ttcAudioHooked) return true;
+      // Stay the outermost hook, so that the userscript's own hook (which
+      // handles custom actions without passing them on) runs after this one.
+      if (instance.resolveCommand.ttcAudioHooked) return;
       var original = instance.resolveCommand;
       var hooked = function(command, options) {
+        var self = this;
         try {
           addPlayerShortcut(command);
-        } catch (e) {}
+          refreshMenuCommands(command);
+          var popup = command && command.openPopupAction;
+          if (popup && popup.updateAction && typeof popup.uniqueId === 'string' &&
+              popup.uniqueId.indexOf(SUBMENU_PREFIX) === 0) {
+            // A value was just picked: its setting is already stored.
+            applySettings();
+            var selected = optionIndex(popup.uniqueId);
+            original.call(self, {signalAction: {signal: 'POPUP_BACK'}}, options);
+            setTimeout(function() {
+              original.call(self, freshMenuCommand(true, selected), options);
+            }, 0);
+            return true;
+          }
+        } catch (e) {
+          console.warn('[TizenTube audio] menu hook:', e);
+        }
         return original.apply(this, arguments);
       };
       hooked.ttcAudioHooked = true;
       instance.resolveCommand = hooked;
-      return true;
+      return;
     }
-    return false;
   }
-  (function waitForApp() {
-    var attempts = 0;
-    var timer = setInterval(function() {
-      // Keep the hook in place if the app or the userscript replaces
-      // resolveCommand(); a hook already in the chain is detected above only
-      // when it is the outermost one, so re-check for a while.
-      hookResolveCommand();
-      if (++attempts >= 120) clearInterval(timer);
-    }, 500);
-  })();
+  setInterval(hookResolveCommand, 500);
 
   // Best audio stream: in a player response, keep only the highest-bitrate
   // AAC/Opus stream of each audio track, so the player can't settle for a
