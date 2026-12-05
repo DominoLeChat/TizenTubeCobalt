@@ -333,6 +333,7 @@
 #include "third_party/blink/renderer/core/resize_observer/resize_observer_entry.h"
 #include "third_party/blink/renderer/core/resize_observer/resize_observer_size.h"
 #include "third_party/blink/renderer/core/sanitizer/sanitizer_api.h"
+#include "third_party/blink/renderer/core/script/classic_script.h"
 #include "third_party/blink/renderer/core/script/detect_javascript_frameworks.h"
 #include "third_party/blink/renderer/core/script/script_runner.h"
 #include "third_party/blink/renderer/core/scroll/scrollbar_theme.h"
@@ -4029,8 +4030,12 @@ void Document::ImplicitClose() {
       // this build's repository instead. Must run before the userscript.
       static constexpr char kTizenTubeUpstreamRepo[] = "reisxd/TizenTubeCobalt";
       static constexpr char kTizenTubeReleaseRepo[] = "DominoLeChat/TizenTubeCobalt";
-      if (std::string_view(kTizenTubeReleaseRepo) != kTizenTubeUpstreamRepo) {
-        auto* updater_script = CreateRawElement(html_names::kScriptTag);
+      // Run in the main world rather than as an inline <script>: YouTube's
+      // Content Security Policy blocks inline scripts without a nonce, so an
+      // injected inline <script> element never runs.
+      LocalDOMWindow* window = GetFrame()->DomWindow();
+      if (window &&
+          std::string_view(kTizenTubeReleaseRepo) != kTizenTubeUpstreamRepo) {
         std::string updater_patch =
             std::string(R"((function() {
   const from = 'api.github.com/repos/)") + kTizenTubeUpstreamRepo +
@@ -4044,8 +4049,8 @@ void Document::ImplicitClose() {
     return originalFetch.call(this, input, init);
   };
 })();)";
-        updater_script->setTextContent(AtomicString(updater_patch.c_str()));
-        script_container->appendChild(updater_script);
+        ClassicScript::CreateUnspecifiedScript(String::FromUTF8(updater_patch))
+            ->RunScript(window);
       }
 
       auto* script = CreateRawElement(html_names::kScriptTag);
@@ -4074,12 +4079,12 @@ void Document::ImplicitClose() {
       // used to be a separate HEAD request to jsDelivr at every page load,
       // which competed with the app's own startup requests; the script's
       // error event fires on the same failures (network error, DNS failure,
-      // HTTP error status) without an extra request. The listener is added
-      // from an inline script, like the updater patch above, rather than an
-      // onerror attribute; the inline script runs as soon as it is inserted,
-      // before the userscript request can complete.
-      auto* error_script = CreateRawElement(html_names::kScriptTag);
-      error_script->setTextContent(AtomicString(R"((function() {
+      // HTTP error status) without an extra request. Run in the main world,
+      // like the updater patch above, because YouTube's CSP blocks inline
+      // scripts. It runs synchronously, before the userscript request can
+      // complete.
+      if (window) {
+        static constexpr char kUserScriptErrorListener[] = R"((function() {
   const errMsg = 'JSDelivr is not reachable, TizenTube userscript will not be loaded. This can happen due to network issues (such as your DNS server not resolving cdn.jsdelivr.net) or if your ISP is blocking access to JSDelivr.';
   const userScript = document.getElementById('tizentube-userscript');
   if (userScript) {
@@ -4088,8 +4093,11 @@ void Document::ImplicitClose() {
       h5vcc.tizentube.ShowAlertDialog('Error', errMsg);
     });
   }
-})();)"));
-      script_container->appendChild(error_script);
+})();)";
+        ClassicScript::CreateUnspecifiedScript(
+            String::FromUTF8(kUserScriptErrorListener))
+            ->RunScript(window);
+      }
     }
   }
 
