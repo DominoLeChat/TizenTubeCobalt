@@ -22,6 +22,11 @@ namespace blink {
 // h5vcc.tizentube.SetAudioEnhancement() (see
 // starboard/shared/starboard/player/filter/audio_enhancer.h).
 //
+// The menu works like a small Viper4Android: presets, a 10-band equalizer,
+// three bass modes, clarity and DSEE-like treble restoration, compressor,
+// volume normalization, stereo width and headphone crossfeed, preamp and
+// output gain, all in dB and Hz.
+//
 // It reuses the TizenTube userscript's own menus: the entry opens an
 // OPTIONS_SHOW custom action, which the userscript renders as a popup and
 // whose choices it stores in its configuration (localStorage
@@ -40,59 +45,116 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   // doesn't go through the userscript's JSON.parse() hooks.
   var nativeParse = JSON.parse;
   var CONFIG_KEY = 'ytaf-configuration';
-  var KEYS = {
-    enabled: 'ttcAudioEnabled',
-    preampDb: 'ttcAudioPreampDb',
-    bassDb: 'ttcAudioBassDb',
-    bassHz: 'ttcAudioBassHz',
-    clarityDb: 'ttcAudioClarityDb',
-    clarityHz: 'ttcAudioClarityHz',
-    trebleLevel: 'ttcAudioTrebleLevel',
-    widthDb: 'ttcAudioWidthDb',
-    bestStream: 'ttcBestAudioStream'
-  };
+  var ENABLED = 'ttcAudioEnabled';
+  var BEST_STREAM = 'ttcBestAudioStream';
+  var EQ_HZ = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+  function eqKey(band) { return 'ttcAudioEq' + EQ_HZ[band]; }
+
   var TREBLE_OFF = -60;
+  var AGC_OFF = -100;
   // Treble restoration, DSEE style: a single level from 0 (off) to +6, each
   // step 3 dB more regenerated treble above a fixed 10 kHz.
   var TREBLE_LEVEL_DB = [TREBLE_OFF, -24, -21, -18, -15, -12, -9];
   var TREBLE_HZ = 10000;
+  var BASS_MODES = ['Naturel', 'Dynamique', 'Psychoacoustique'];
+  var CROSSFEEDS = ['Désactivé', 'Meier (léger)', 'Chu Moy (moyen)',
+                    'bs2b (fort)'];
+
   // Neutral defaults that suit any device: every boost at 0 dB, only a light
   // treble restoration. Everything else is left to the user.
-  var DEFAULTS_VERSION = 2;
   var DEFAULTS = {
     ttcAudioEnabled: true,
+    ttcBestAudioStream: true,
     ttcAudioPreampDb: 0,
+    ttcAudioBassMode: 0,
     ttcAudioBassDb: 0,
     ttcAudioBassHz: 80,
     ttcAudioClarityDb: 0,
     ttcAudioClarityHz: 3000,
     ttcAudioTrebleLevel: 2,
+    ttcAudioCompThresholdDb: -20,
+    ttcAudioCompRatio: 1,
+    ttcAudioAgcTargetDb: AGC_OFF,
+    ttcAudioAgcMaxGainDb: 12,
     ttcAudioWidthDb: 0,
-    ttcBestAudioStream: true
+    ttcAudioCrossfeed: 0,
+    ttcAudioOutputDb: 0
   };
-  // Choices offered in the menus.
-  var CHOICES = {
-    ttcAudioPreampDb: [0, -1, -2, -3, -4, -5, -6, -8, -10, -12],
-    ttcAudioBassDb: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
-    ttcAudioBassHz: [40, 50, 60, 80, 100, 120, 150, 200, 250],
-    ttcAudioClarityDb: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
-    ttcAudioClarityHz: [1000, 1500, 2000, 2500, 3000, 3500, 4000, 5000, 6000,
-                        8000],
-    ttcAudioTrebleLevel: [0, 1, 2, 3, 4, 5, 6],
-    ttcAudioWidthDb: [0, 1, 2, 3, 4, 5, 6, 8, 10, 12]
-  };
+  for (var band = 0; band < EQ_HZ.length; band++) DEFAULTS[eqKey(band)] = 0;
+  // Configurations older than this are reset once to the defaults above.
+  var RESET_BELOW_VERSION = 2;
+  var DEFAULTS_VERSION = 3;
 
-  function formatDb(value) {
-    if (value <= TREBLE_OFF) return 'Désactivé';
-    return (value > 0 ? '+' : '') + String(value).replace('.', ',') + ' dB';
+  function range(from, to, step) {
+    var values = [];
+    for (var v = from; step > 0 ? v <= to : v >= to; v += step) {
+      values.push(v);
+    }
+    return values;
   }
-  function formatLevel(value) {
-    return value === 0 ? 'Désactivé' : '+' + value;
+  var EQ_CHOICES = range(12, -12, -1);
+
+  // Presets: values for every setting they name; the others keep theirs.
+  function eq(gains) {
+    var values = {};
+    for (var i = 0; i < EQ_HZ.length; i++) values[eqKey(i)] = gains[i];
+    return values;
   }
-  function formatHz(value) {
-    return value >= 1000 ? String(value / 1000).replace('.', ',') + ' kHz' :
-                           value + ' Hz';
+  function preset(name, description, gains, values) {
+    var all = eq(gains);
+    var base = {
+      ttcAudioPreampDb: 0, ttcAudioBassMode: 0, ttcAudioBassDb: 0,
+      ttcAudioBassHz: 80, ttcAudioClarityDb: 0, ttcAudioClarityHz: 3000,
+      ttcAudioTrebleLevel: 2, ttcAudioCompRatio: 1,
+      ttcAudioCompThresholdDb: -20, ttcAudioAgcTargetDb: AGC_OFF,
+      ttcAudioAgcMaxGainDb: 12, ttcAudioWidthDb: 0, ttcAudioCrossfeed: 0
+    };
+    for (var key in base) all[key] = base[key];
+    for (var k in values) all[k] = values[k];
+    return {name: name, description: description, values: all};
   }
+  var PRESETS = [
+    preset('Neutre', 'Tout à 0 dB, aigus recréés +2',
+           [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], {}),
+    preset('Basses profondes',
+           'Basses dynamiques +9 dB sous 80 Hz, sans saturer',
+           [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+           {ttcAudioBassMode: 1, ttcAudioBassDb: 9, ttcAudioPreampDb: -3}),
+    preset('Musique', 'Courbe en V, basses et aigus en avant, stéréo élargie',
+           [3, 3, 2, 0, -1, -1, 0, 2, 3, 3],
+           {ttcAudioPreampDb: -4, ttcAudioBassMode: 1, ttcAudioBassDb: 4,
+            ttcAudioBassHz: 60, ttcAudioTrebleLevel: 3, ttcAudioWidthDb: 2}),
+    preset('Voix et podcasts',
+           'Voix plus nettes, niveau régulier entre les vidéos',
+           [-4, -3, -2, 0, 1, 2, 3, 2, 1, 0],
+           {ttcAudioClarityDb: 3, ttcAudioCompThresholdDb: -24,
+            ttcAudioCompRatio: 3, ttcAudioAgcTargetDb: -20,
+            ttcAudioAgcMaxGainDb: 9}),
+    preset('Cinéma',
+           'Basses et dialogues renforcés, dynamique d\'origine',
+           [2, 2, 1, 0, 0, 1, 2, 1, 1, 1],
+           {ttcAudioPreampDb: -3, ttcAudioBassMode: 1, ttcAudioBassDb: 5,
+            ttcAudioClarityDb: 2, ttcAudioWidthDb: 2}),
+    preset('Mode nuit',
+           'Écarts de volume réduits : explosions moins fortes, voix audibles',
+           [-3, -2, 0, 0, 0, 1, 2, 1, 0, 0],
+           {ttcAudioClarityDb: 3, ttcAudioCompThresholdDb: -30,
+            ttcAudioCompRatio: 4, ttcAudioAgcTargetDb: -20,
+            ttcAudioAgcMaxGainDb: 12}),
+    preset('Petits haut-parleurs (TV)',
+           'Basses psychoacoustiques : on entend des basses que le ' +
+               'haut-parleur ne peut pas reproduire',
+           [-12, -6, 0, 0, 0, 0, 1, 1, 0, 0],
+           {ttcAudioBassMode: 2, ttcAudioBassDb: 9, ttcAudioBassHz: 120,
+            ttcAudioClarityDb: 2, ttcAudioCompThresholdDb: -20,
+            ttcAudioCompRatio: 2, ttcAudioAgcTargetDb: -18,
+            ttcAudioAgcMaxGainDb: 6}),
+    preset('Casque',
+           'Crossfeed bs2b (moins de fatigue), basses psychoacoustiques',
+           [1, 1, 0, 0, 0, 0, 0, 1, 1, 1],
+           {ttcAudioPreampDb: -2, ttcAudioBassMode: 2, ttcAudioBassDb: 6,
+            ttcAudioTrebleLevel: 3, ttcAudioCrossfeed: 3})
+  ];
 
   function readConfig() {
     try {
@@ -103,20 +165,20 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     }
   }
 
-  // Give the levels a default, so that the menus show a selected value and
+  // Give every setting a value, so that the menus show a selected value and
   // switching the enhancement on does something right away.
   (function seedDefaults() {
     var config = readConfig() || {};
     var changed = false;
-    // Defaults changed: reset the audio settings once to the new ones.
-    var reset = !(Number(config.ttcAudioDefaultsVersion) >= DEFAULTS_VERSION);
+    var version = Number(config.ttcAudioDefaultsVersion) || 0;
+    var reset = version < RESET_BELOW_VERSION;
     for (var key in DEFAULTS) {
-      if (config[key] === undefined || (reset && key !== KEYS.bestStream)) {
+      if (config[key] === undefined || (reset && key !== BEST_STREAM)) {
         config[key] = DEFAULTS[key];
         changed = true;
       }
     }
-    if (reset) {
+    if (version < DEFAULTS_VERSION) {
       config.ttcAudioDefaultsVersion = DEFAULTS_VERSION;
       changed = true;
     }
@@ -132,34 +194,50 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     return isFinite(value) ? value : DEFAULTS[key];
   }
 
+  // The values in the order of AudioEnhancerSettings::FromValues().
+  function engineValues(config) {
+    var values = [config[ENABLED] === true ? 1 : 0,
+                  number(config, 'ttcAudioPreampDb')];
+    for (var i = 0; i < EQ_HZ.length; i++) {
+      values.push(number(config, eqKey(i)));
+    }
+    var treble = Math.max(0, Math.min(6, Math.round(
+        number(config, 'ttcAudioTrebleLevel'))));
+    return values.concat([
+      number(config, 'ttcAudioBassMode'),
+      number(config, 'ttcAudioBassDb'),
+      number(config, 'ttcAudioBassHz'),
+      number(config, 'ttcAudioClarityDb'),
+      number(config, 'ttcAudioClarityHz'),
+      TREBLE_LEVEL_DB[treble],
+      TREBLE_HZ,
+      number(config, 'ttcAudioCompThresholdDb'),
+      number(config, 'ttcAudioCompRatio'),
+      number(config, 'ttcAudioAgcTargetDb'),
+      number(config, 'ttcAudioAgcMaxGainDb'),
+      number(config, 'ttcAudioWidthDb'),
+      number(config, 'ttcAudioCrossfeed'),
+      number(config, 'ttcAudioOutputDb')
+    ]);
+  }
+
   var lastRaw = null;
   var lastApplied = null;
   function applySettings() {
     var raw = window.localStorage[CONFIG_KEY];
     if (raw === lastRaw && lastApplied !== null) return;
     lastRaw = raw;
-    var config = readConfig() || DEFAULTS;
-    var settings = [
-      config[KEYS.enabled] === true,
-      number(config, KEYS.preampDb),
-      number(config, KEYS.bassDb),
-      number(config, KEYS.bassHz),
-      number(config, KEYS.clarityDb),
-      number(config, KEYS.clarityHz),
-      TREBLE_LEVEL_DB[Math.max(0, Math.min(6, Math.round(
-          number(config, KEYS.trebleLevel))))],
-      TREBLE_HZ,
-      number(config, KEYS.widthDb)
-    ];
-    var signature = settings.join(',');
+    var values = engineValues(readConfig() || DEFAULTS);
+    var signature = values.join(',');
     if (signature === lastApplied) return;
     var bridge = window.h5vcc && window.h5vcc.tizentube;
     if (!bridge || typeof bridge.SetAudioEnhancement !== 'function') return;
     try {
-      bridge.SetAudioEnhancement.apply(bridge, settings);
+      bridge.SetAudioEnhancement(values);
       lastApplied = signature;
       console.info('[TizenTube audio] settings sent: ' + signature);
     } catch (e) {
+      lastRaw = null;
       console.warn('TizenTube audio enhancement:', e);
     }
   }
@@ -168,10 +246,42 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   // made in its menus; pick changes up from there.
   setInterval(applySettings, 1000);
 
-  function valueMenu(header, key, format, description) {
-    var config = readConfig() || DEFAULTS;
+  // Formatting, French style.
+  function decimal(value) { return String(value).replace('.', ','); }
+  function formatDb(value) {
+    return (value > 0 ? '+' : '') + decimal(value) + ' dB';
+  }
+  function formatCut(value) { return value === 0 ? '0 dB' : formatDb(value); }
+  function formatBoost(value) {
+    return value === 0 ? 'Désactivé' : formatDb(value);
+  }
+  function formatHz(value) {
+    return value >= 1000 ? decimal(value / 1000) + ' kHz' : value + ' Hz';
+  }
+  function formatLevel(value) {
+    return value === 0 ? 'Désactivé' : '+' + value;
+  }
+  function formatRatio(value) {
+    return value <= 1 ? 'Désactivé' : decimal(value) + ':1';
+  }
+  function formatThreshold(value) { return decimal(value) + ' dBFS'; }
+  function formatTarget(value) {
+    return value < -30 ? 'Désactivée' : decimal(value) + ' dBFS';
+  }
+  function formatName(names) {
+    return function(value) { return names[value] || String(value); };
+  }
+
+  // Menus. The userscript renders OPTIONS_SHOW menus: an option with "key"
+  // and "value" is a radio button, one with only "value" a checkbox, one with
+  // "value: null" opens the submenu in its "options", and a
+  // compactLinkRenderer is shown as is.
+  var MENU_ID = 'ttc-audio-settings';
+  var VALUE_MENU_PREFIX = 'ttc-audio-v-';
+  var ACTION = 'TTC_AUDIO';
+
+  function valueMenu(config, header, key, values, format, description) {
     var options = [];
-    var values = CHOICES[key];
     for (var i = 0; i < values.length; i++) {
       options.push({name: format(values[i]), key: key, value: values[i]});
     }
@@ -179,52 +289,212 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
       name: header + ' : ' + format(number(config, key)),
       subtitle: description,
       value: null,
-      menuId: 'ttc-audio-' + key,
+      menuId: VALUE_MENU_PREFIX + key,
       menuHeader: header,
       options: options
     };
   }
 
-  function audioMenu() {
+  function submenu(name, subtitle, id, options) {
+    return {
+      name: name,
+      subtitle: subtitle,
+      value: null,
+      menuId: 'ttc-audio-m-' + id,
+      menuHeader: name,
+      options: options
+    };
+  }
+
+  function actionItem(title, subtitle, checked, parameters) {
+    var item = {
+      compactLinkRenderer: {
+        title: {simpleText: title},
+        serviceEndpoint: {commandExecutorCommand: {commands: [
+            {customAction: {action: ACTION, parameters: parameters}}]}}
+      }
+    };
+    if (subtitle) item.compactLinkRenderer.subtitle = {simpleText: subtitle};
+    if (checked !== null) {
+      item.compactLinkRenderer.secondaryIcon = {iconType: checked ?
+          'RADIO_BUTTON_CHECKED' : 'RADIO_BUTTON_UNCHECKED'};
+    }
+    return item;
+  }
+
+  function matchesPreset(config, p) {
+    for (var key in p.values) {
+      if (number(config, key) !== p.values[key]) return false;
+    }
+    return true;
+  }
+  function currentPreset(config) {
+    for (var i = 0; i < PRESETS.length; i++) {
+      if (matchesPreset(config, PRESETS[i])) return PRESETS[i].name;
+    }
+    return 'Personnalisé';
+  }
+
+  function presetsMenu(config) {
+    var options = [];
+    for (var i = 0; i < PRESETS.length; i++) {
+      options.push(actionItem(PRESETS[i].name, PRESETS[i].description,
+                              matchesPreset(config, PRESETS[i]),
+                              {preset: i}));
+    }
+    return submenu('Préréglages',
+                   'Point de départ, chaque réglage reste ajustable ensuite',
+                   'presets', options);
+  }
+
+  function equalizerMenu(config) {
+    var options = [actionItem('Remettre à plat', 'Toutes les bandes à 0 dB',
+                              null, {flatEq: true})];
+    for (var i = 0; i < EQ_HZ.length; i++) {
+      options.push(valueMenu(config, formatHz(EQ_HZ[i]), eqKey(i), EQ_CHOICES,
+                             formatCut,
+                             i === 0 ? 'Grave profond (cinéma, électro)' :
+                             i === EQ_HZ.length - 1 ? 'Air, brillance' :
+                             'Filtre en cloche, une octave de large'));
+    }
+    return submenu('Égaliseur 10 bandes',
+                   '31 Hz à 16 kHz, de -12 à +12 dB par bande', 'eq',
+                   options);
+  }
+
+  function bassMenu(config) {
+    return submenu('Basses', 'Naturel, dynamique ou psychoacoustique', 'bass', [
+      valueMenu(config, 'Mode', 'ttcAudioBassMode', [0, 1, 2],
+                formatName(BASS_MODES),
+                'Naturel : low shelf. Dynamique : se retient quand les ' +
+                'basses sont déjà fortes. Psychoacoustique : ajoute des ' +
+                'harmoniques, pour les petits haut-parleurs'),
+      valueMenu(config, 'Gain', 'ttcAudioBassDb', range(0, 18, 1),
+                formatBoost, 'Renforcement sous la fréquence choisie'),
+      valueMenu(config, 'Fréquence', 'ttcAudioBassHz',
+                [40, 50, 60, 80, 100, 120, 150, 200, 250], formatHz,
+                'Fréquence de coupure du renforcement')
+    ]);
+  }
+
+  function clarityMenu(config) {
+    return submenu('Clarté et aigus', 'Présence des voix, aigus recréés',
+                   'clarity', [
+      valueMenu(config, 'Clarté', 'ttcAudioClarityDb', range(0, 12, 1),
+                formatBoost, 'Filtre en cloche large (Q 0,7) sur le ' +
+                'haut-médium'),
+      valueMenu(config, 'Fréquence de clarté', 'ttcAudioClarityHz',
+                [1000, 1500, 2000, 2500, 3000, 3500, 4000, 5000, 6000, 8000],
+                formatHz, 'Fréquence centrale du filtre'),
+      valueMenu(config, 'Aigus recréés', 'ttcAudioTrebleLevel',
+                range(0, 6, 1), formatLevel,
+                'Recrée les aigus coupés par la compression, comme le DSEE ' +
+                'de Sony (+1 = léger, +6 = fort)')
+    ]);
+  }
+
+  function dynamicsMenu(config) {
+    return submenu('Dynamique', 'Compresseur et normalisation du volume',
+                   'dynamics', [
+      valueMenu(config, 'Compresseur, taux', 'ttcAudioCompRatio',
+                [1, 1.5, 2, 3, 4, 6, 8, 10], formatRatio,
+                'Réduit l\'écart entre passages forts et faibles ' +
+                '(gain de compensation automatique)'),
+      valueMenu(config, 'Compresseur, seuil', 'ttcAudioCompThresholdDb',
+                [-6, -10, -12, -15, -18, -20, -24, -30, -36, -40],
+                formatThreshold, 'Niveau crête au-dessus duquel il agit'),
+      valueMenu(config, 'Normalisation du volume', 'ttcAudioAgcTargetDb',
+                [AGC_OFF, -30, -27, -24, -23, -20, -18, -16, -14, -12],
+                formatTarget,
+                'Amène chaque vidéo au même niveau moyen, lentement ' +
+                '(-23 dBFS ≈ norme TV, -14 dBFS ≈ musique en ligne)'),
+      valueMenu(config, 'Normalisation, gain max', 'ttcAudioAgcMaxGainDb',
+                range(0, 18, 3), formatBoost,
+                'Limite le gain ajouté aux vidéos très faibles')
+    ]);
+  }
+
+  function spaceMenu(config) {
+    return submenu('Spatialisation', 'Largeur stéréo, crossfeed casque',
+                   'space', [
+      valueMenu(config, 'Largeur stéréo', 'ttcAudioWidthDb', range(0, 12, 1),
+                formatBoost, 'Gain sur le signal latéral (G-D)'),
+      valueMenu(config, 'Crossfeed casque', 'ttcAudioCrossfeed', [0, 1, 2, 3],
+                formatName(CROSSFEEDS),
+                'Mélange un peu de chaque oreille dans l\'autre, comme ' +
+                'des enceintes : moins de fatigue au casque')
+    ]);
+  }
+
+  function levelsMenu(config) {
+    return submenu('Niveaux', 'Préampli et gain de sortie', 'levels', [
+      valueMenu(config, 'Préampli', 'ttcAudioPreampDb', range(0, -12, -1),
+                formatCut, 'Baisse l\'entrée pour laisser de la marge ' +
+                'aux renforcements'),
+      valueMenu(config, 'Gain de sortie', 'ttcAudioOutputDb',
+                range(-12, 12, 1), formatCut,
+                'Après tous les effets, limiteur à -1 dBFS')
+    ]);
+  }
+
+  function audioOptions() {
+    var config = readConfig() || DEFAULTS;
+    return [
+      {
+        name: 'Activer l\'amélioration du son',
+        subtitle: 'Sans effet en passthrough Dolby (AC-3/E-AC-3)',
+        value: ENABLED
+      },
+      presetsMenu(config),
+      equalizerMenu(config),
+      bassMenu(config),
+      clarityMenu(config),
+      dynamicsMenu(config),
+      spaceMenu(config),
+      levelsMenu(config),
+      {
+        name: 'Toujours le meilleur flux audio',
+        subtitle: 'Écarte les flux audio de plus faible débit',
+        value: BEST_STREAM
+      }
+    ];
+  }
+
+  function menuCommand(menu, update, selectedIndex) {
     return {
       customAction: {
         action: 'OPTIONS_SHOW',
         parameters: {
-          options: [
-            {
-              name: 'Toujours le meilleur flux audio',
-              subtitle: 'Écarte les flux audio de plus faible débit',
-              value: KEYS.bestStream
-            },
-            {
-              name: 'Activer l\'amélioration du son',
-              subtitle: 'Sans effet en passthrough Dolby (AC-3/E-AC-3)',
-              value: KEYS.enabled
-            },
-            valueMenu('Préampli', KEYS.preampDb, formatDb,
-                      'Baisse le niveau d\'entrée pour laisser de la marge ' +
-                      'aux renforcements (limiteur à -1 dBFS)'),
-            valueMenu('Basses, gain', KEYS.bassDb, formatDb,
-                      'Low shelf : gain sous la fréquence de coupure'),
-            valueMenu('Basses, fréquence', KEYS.bassHz, formatHz,
-                      'Fréquence de coupure du low shelf (gain à moitié)'),
-            valueMenu('Clarté, gain', KEYS.clarityDb, formatDb,
-                      'Filtre en cloche (Q 0,7) sur le haut-médium'),
-            valueMenu('Clarté, fréquence', KEYS.clarityHz, formatHz,
-                      'Fréquence centrale du filtre en cloche'),
-            valueMenu('Aigus recréés', KEYS.trebleLevel, formatLevel,
-                      'Recrée les aigus coupés par la compression, ' +
-                      'comme le DSEE de Sony (+1 = léger, +6 = fort)'),
-            valueMenu('Largeur stéréo', KEYS.widthDb, formatDb,
-                      'Gain sur le signal latéral (G-D), stéréo uniquement')
-          ],
-          selectedIndex: 0,
-          update: false,
-          menuId: 'ttc-audio-settings',
-          menuHeader: 'Amélioration du son'
+          options: menu.options,
+          selectedIndex: selectedIndex || 0,
+          update: update,
+          menuId: menu.menuId,
+          menuHeader: menu.menuHeader
         }
       }
     };
+  }
+  function rootMenu() {
+    return {menuId: MENU_ID, menuHeader: 'Amélioration du son',
+            options: audioOptions()};
+  }
+  function audioMenu() { return menuCommand(rootMenu(), false, 0); }
+
+  // Finds the menu |menuId| in the current menu tree, with its parent and
+  // its position in the parent.
+  function findMenu(menuId) {
+    var stack = [{menu: rootMenu(), parent: null, index: 0}];
+    while (stack.length) {
+      var entry = stack.pop();
+      if (entry.menu.menuId === menuId) return entry;
+      var options = entry.menu.options || [];
+      for (var i = 0; i < options.length; i++) {
+        if (options[i] && options[i].value === null && options[i].options) {
+          stack.push({menu: options[i], parent: entry.menu, index: i});
+        }
+      }
+    }
+    return null;
   }
 
   function audioCategory() {
@@ -237,7 +507,8 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
         items: [{
           settingActionRenderer: {
             title: {runs: [{text: title}]},
-            summary: {runs: [{text: 'Préampli, basses, clarté, aigus, largeur stéréo (dB, Hz)'}]},
+            summary: {runs: [{text: 'Préréglages, égaliseur 10 bandes, ' +
+                'basses, compresseur, normalisation, spatialisation'}]},
             actionLabel: {runs: [{text: title}]},
             serviceEndpoint: audioMenu(),
             itemId: 'tizentube_audio_open_action',
@@ -285,7 +556,8 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     }
     if (!list || !Array.isArray(list.items)) return;
     var config = readConfig() || DEFAULTS;
-    var subtitle = config[KEYS.enabled] === true ? 'Activée' : 'Désactivée';
+    var subtitle = config[ENABLED] === true ?
+        'Activée, ' + currentPreset(config) : 'Désactivée';
     for (var i = 0; i < list.items.length; i++) {
       // The app may reuse the same popup command: refresh, don't duplicate.
       if (list.items[i] && list.items[i].ttcAudioItem === PLAYER_ITEM_ID) {
@@ -308,30 +580,21 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     list.items.splice(Math.min(2, list.items.length), 0, item);
   }
 
-  // Menu labels show the current values, so the menu must be rebuilt every
-  // time it is shown. The userscript renders OPTIONS_SHOW menus from the
-  // options they carry and keeps the rendered popup on a stack, so:
-  //  - every OPTIONS_SHOW of the audio menu that goes through
-  //    resolveCommand() gets fresh options;
-  //  - after a value is picked in a submenu, instead of re-rendering the
-  //    submenu, go back to the audio menu and refresh it in place, with the
-  //    focus on the setting that was changed.
-  var MENU_ID = 'ttc-audio-settings';
-  var SUBMENU_PREFIX = 'ttc-audio-ttcAudio';
-
-  function freshMenuCommand(update, selectedIndex) {
-    var command = audioMenu();
-    command.customAction.parameters.update = update;
-    command.customAction.parameters.selectedIndex = selectedIndex || 0;
-    return command;
-  }
-
+  // Menu labels show the current values, so menus are rebuilt every time
+  // they are shown:
+  //  - every OPTIONS_SHOW of an audio menu that goes through resolveCommand()
+  //    gets fresh options;
+  //  - after a value is picked in a value list, instead of re-rendering the
+  //    list, go back to the menu it came from and refresh that in place,
+  //    with the focus on the setting that was changed.
   function refreshMenuCommands(command) {
     if (!command) return;
     var action = command.customAction;
     if (action && action.action === 'OPTIONS_SHOW' && action.parameters &&
-        action.parameters.menuId === MENU_ID) {
-      action.parameters.options = audioMenu().customAction.parameters.options;
+        typeof action.parameters.menuId === 'string' &&
+        action.parameters.menuId.indexOf('ttc-audio-') === 0) {
+      var found = findMenu(action.parameters.menuId);
+      if (found) action.parameters.options = found.menu.options;
     }
     var executor = command.commandExecutorCommand;
     if (executor && Array.isArray(executor.commands)) {
@@ -339,13 +602,52 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     }
   }
 
-  // Index of the parent menu option that opens |submenuId|.
-  function optionIndex(submenuId) {
-    var options = audioMenu().customAction.parameters.options;
-    for (var i = 0; i < options.length; i++) {
-      if (options[i].menuId === submenuId) return i;
+  function ownAction(command) {
+    if (!command) return null;
+    if (command.customAction && command.customAction.action === ACTION) {
+      return command.customAction.parameters || {};
     }
-    return 0;
+    var executor = command.commandExecutorCommand;
+    if (executor && Array.isArray(executor.commands)) {
+      for (var i = 0; i < executor.commands.length; i++) {
+        var parameters = ownAction(executor.commands[i]);
+        if (parameters) return parameters;
+      }
+    }
+    return null;
+  }
+
+  // Stores settings through the userscript, which keeps its own copy of the
+  // configuration and would otherwise overwrite them on its next save.
+  function store(resolve, values) {
+    for (var key in values) {
+      var data = {clientSettingEnum: {item: key}};
+      if (typeof values[key] === 'boolean') {
+        data.boolValue = values[key];
+      } else {
+        data.stringValue = values[key];
+      }
+      resolve({setClientSettingEndpoint: {settingDatas: [data]}});
+    }
+    applySettings();
+  }
+
+  function runOwnAction(resolve, parameters) {
+    var menuId;
+    var selected = 0;
+    if (typeof parameters.preset === 'number' && PRESETS[parameters.preset]) {
+      var values = {ttcAudioEnabled: true};
+      var presetValues = PRESETS[parameters.preset].values;
+      for (var key in presetValues) values[key] = presetValues[key];
+      store(resolve, values);
+      menuId = 'ttc-audio-m-presets';
+      selected = parameters.preset;
+    } else if (parameters.flatEq) {
+      store(resolve, eq([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+      menuId = 'ttc-audio-m-eq';
+    }
+    var found = menuId && findMenu(menuId);
+    if (found) resolve(menuCommand(found.menu, true, selected));
   }
 
   function hookResolveCommand() {
@@ -361,20 +663,35 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
       var original = instance.resolveCommand;
       var hooked = function(command, options) {
         var self = this;
+        var resolve = function(next) {
+          return original.call(self, next, options);
+        };
         try {
+          var parameters = ownAction(command);
+          if (parameters) {
+            runOwnAction(resolve, parameters);
+            return true;
+          }
           addPlayerShortcut(command);
           refreshMenuCommands(command);
           var popup = command && command.openPopupAction;
-          if (popup && popup.updateAction && typeof popup.uniqueId === 'string' &&
-              popup.uniqueId.indexOf(SUBMENU_PREFIX) === 0) {
+          if (popup && popup.updateAction &&
+              typeof popup.uniqueId === 'string' &&
+              popup.uniqueId.indexOf(VALUE_MENU_PREFIX) === 0) {
             // A value was just picked: its setting is already stored.
             applySettings();
-            var selected = optionIndex(popup.uniqueId);
-            original.call(self, {signalAction: {signal: 'POPUP_BACK'}}, options);
-            setTimeout(function() {
-              original.call(self, freshMenuCommand(true, selected), options);
-            }, 0);
-            return true;
+            var found = findMenu(popup.uniqueId);
+            if (found && found.parent) {
+              resolve({signalAction: {signal: 'POPUP_BACK'}});
+              setTimeout(function() {
+                // Rebuilt after the change, so its labels are current.
+                var parent = findMenu(found.parent.menuId);
+                if (parent) {
+                  resolve(menuCommand(parent.menu, true, found.index));
+                }
+              }, 0);
+              return true;
+            }
           }
         } catch (e) {
           console.warn('[TizenTube audio] menu hook:', e);
@@ -414,7 +731,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   }
   function keepBestAudio(streamingData) {
     var config = readConfig() || DEFAULTS;
-    if (config[KEYS.bestStream] === false) return;
+    if (config[BEST_STREAM] === false) return;
     var formats = streamingData.adaptiveFormats;
     var groups = {};
     var audio = [];

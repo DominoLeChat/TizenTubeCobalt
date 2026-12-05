@@ -12,31 +12,35 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// AudioEnhancer: real-time processing of decoded (PCM) audio, in the spirit
-// of Viper4Android, for lossy streaming audio. Processing order:
+// AudioEnhancer: a small Viper4Android-style effect chain for decoded (PCM)
+// audio, light enough for a TV box CPU. Processing order:
 //
-//  1. Preamp: a fixed gain, to leave headroom for the boosts below.
-//  2. Bass: RBJ low shelf (slope 1) at a chosen corner frequency.
-//  3. Clarity: RBJ peaking filter (Q 0.7) at a chosen frequency.
-//  4. Treble restoration: lossy codecs throw away most of the upper treble.
-//     The band from 0.6x the restoration frequency up is run through a
-//     level-normalized waveshaper; the harmonics it creates are high-passed
-//     at the restoration frequency and mixed back in, at a level given in dB
-//     relative to that source band. A real AI audio super-resolution model is
-//     far too slow for a TV box CPU; this is the classic bandwidth-extension
-//     / harmonic exciter approach.
-//  5. Stereo width: gain on the side (L-R) signal, stereo streams only.
-//  6. Peak limiter at -1 dBFS (instant attack, 150 ms release).
+//  1. Preamp (dB).
+//  2. 10-band graphic equalizer, 31 Hz to 16 kHz, peaking filters (Q 1.41,
+//     one octave), +/-12 dB per band.
+//  3. Bass, three modes:
+//     - natural: RBJ low shelf;
+//     - dynamic: the band below the bass frequency is boosted, and the boost
+//       backs off when that band gets loud (no booming, no clipping);
+//     - psychoacoustic: half the boost as a shelf, plus harmonics of the bass
+//       band (2x-4x its frequency), which the ear hears as bass even on small
+//       TV speakers that can't reproduce the fundamental.
+//  4. Clarity: peaking filter (Q 0.7) on the upper mids.
+//  5. Treble restoration (DSEE-like): harmonics of the band below the
+//     restoration frequency regenerate the treble that lossy codecs cut.
+//  6. Stereo width (side gain) and headphone crossfeed (bs2b presets).
+//  7. Compressor (stereo-linked, threshold/ratio, automatic makeup gain).
+//  8. Volume normalization: slow automatic gain towards a target RMS level.
+//  9. Output gain, then a peak limiter at -1 dBFS.
 //
-// Every level is in dB and every frequency in Hz. It costs a few dozen
-// multiply-adds per sample, and is bit-exact when switched off.
-//
-// Compressed passthrough (AC-3/E-AC-3) never reaches the PCM audio renderer
-// and is left untouched.
+// Turning the chain on or off crossfades over 30 ms; when off it is
+// bit-exact and costs nothing. Compressed passthrough (AC-3/E-AC-3) never
+// reaches the PCM audio renderer and is left untouched.
 
 #ifndef STARBOARD_SHARED_STARBOARD_PLAYER_FILTER_AUDIO_ENHANCER_H_
 #define STARBOARD_SHARED_STARBOARD_PLAYER_FILTER_AUDIO_ENHANCER_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -44,28 +48,53 @@
 namespace starboard {
 
 struct AudioEnhancerSettings {
+  static constexpr int kEqBands = 10;
+  static constexpr float kEqFrequencies[kEqBands] = {
+      31.f, 62.f, 125.f, 250.f, 500.f, 1000.f, 2000.f, 4000.f, 8000.f, 16000.f};
   static constexpr float kTrebleOffDb = -60;
+  static constexpr float kAgcOffDb = -100;
 
-  // Master switch, handy to compare with and without the processing.
+  enum BassMode { kBassNatural = 0, kBassDynamic = 1, kBassPsychoacoustic = 2 };
+  enum Crossfeed {
+    kCrossfeedOff = 0,
+    kCrossfeedMeier = 1,   // 650 Hz, -9.5 dB.
+    kCrossfeedChuMoy = 2,  // 700 Hz, -6 dB.
+    kCrossfeedBs2b = 3,    // 700 Hz, -4.5 dB.
+  };
+
   bool enabled = false;
-  // [-12, 0] dB.
-  float preamp_db = 0;
-  // [0, 15] dB at [30, 250] Hz.
-  float bass_db = 0;
-  float bass_hz = 80;
-  // [0, 12] dB at [500, 8000] Hz.
-  float clarity_db = 0;
-  float clarity_hz = 3000;
-  // Level of the regenerated treble relative to the source band, [-40, 0]
-  // dB; below -40 dB it is off. Restoration frequency [6000, 18000] Hz.
+  float preamp_db = 0;         // [-12, 0]
+  float eq_db[kEqBands] = {};  // [-12, 12]
+  int bass_mode = kBassNatural;
+  float bass_db = 0;        // [0, 18]
+  float bass_hz = 80;       // [30, 250]
+  float clarity_db = 0;     // [0, 12]
+  float clarity_hz = 3000;  // [500, 8000]
+  // Regenerated treble relative to the source band, [-40, 0] dB; below -40
+  // it is off.
   float treble_db = kTrebleOffDb;
-  float treble_hz = 10000;
-  // Side signal gain, [0, 12] dB.
-  float width_db = 0;
+  float treble_hz = 10000;      // [6000, 18000]
+  float comp_threshold_db = 0;  // [-40, 0]
+  float comp_ratio = 1;         // [1, 10]; 1 is off.
+  // Target RMS level, [-30, -10] dBFS; below -30 normalization is off.
+  float agc_target_db = kAgcOffDb;
+  float agc_max_gain_db = 12;  // [0, 18]
+  float width_db = 0;          // [0, 12]
+  int crossfeed = kCrossfeedOff;
+  float output_db = 0;  // [-12, 12]
 
-  // Every value clamped to its range.
+  // Builds settings from the flat list of values sent by the web page, in
+  // this order: enabled, preamp_db, eq_db[10], bass_mode, bass_db, bass_hz,
+  // clarity_db, clarity_hz, treble_db, treble_hz, comp_threshold_db,
+  // comp_ratio, agc_target_db, agc_max_gain_db, width_db, crossfeed,
+  // output_db. Missing values keep their defaults.
+  static AudioEnhancerSettings FromValues(const double* values, size_t count);
+  static constexpr size_t kValueCount = 26;
+
   AudioEnhancerSettings Clamped() const;
   bool IsTrebleOn() const { return treble_db >= -40.f; }
+  bool IsCompressorOn() const { return comp_ratio > 1.f; }
+  bool IsAgcOn() const { return agc_target_db >= -30.f; }
   bool HasEffect() const;
   bool IsEnabled() const { return enabled && HasEffect(); }
   bool operator==(const AudioEnhancerSettings& other) const;
@@ -93,9 +122,13 @@ class AudioEnhancer {
   // Clears the filter state, e.g. after a seek.
   void Reset();
 
-  // False when the format can't be processed (sample rate too low for the
-  // treble band). Process() is then a no-op.
+  // False when the format can't be processed (sample rate below 32 kHz).
+  // Process() is then a no-op.
   bool is_supported() const { return supported_; }
+
+  // Current gains of the dynamics, in dB (for tests and logs).
+  float compressor_gain_db() const;
+  float agc_gain_db() const;
 
  private:
   struct Biquad {
@@ -119,14 +152,22 @@ class AudioEnhancer {
   };
 
   struct ChannelState {
+    Biquad eq[AudioEnhancerSettings::kEqBands];
     Biquad bass_shelf;
+    Biquad bass_low_pass[2];
+    Biquad bass_harmonic_band[2];
+    float bass_envelope = 0;
     Biquad clarity_peak;
-    Biquad source_hp[2];
-    Biquad harmonic_hp[2];
-    float envelope = 0;
+    Biquad treble_source_hp[2];
+    Biquad treble_harmonic_hp[2];
+    float treble_envelope = 0;
+    // One-pole low-pass of the crossfed signal.
+    float crossfeed_state = 0;
+    void Clear();
   };
 
   static Biquad MakeHighPass(int sample_rate, float frequency, float q);
+  static Biquad MakeLowPass(int sample_rate, float frequency, float q);
   static Biquad MakeLowShelf(int sample_rate, float frequency, float gain_db);
   static Biquad MakePeaking(int sample_rate,
                             float frequency,
@@ -138,23 +179,45 @@ class AudioEnhancer {
   const int channels_;
   const int sample_rate_;
   const bool supported_;
-  // LFE channel index of 5.1 audio, skipped by everything but the preamp.
+  // LFE channel index of 5.1 audio, which only gets the gains.
   const int lfe_channel_;
   std::vector<ChannelState> states_;
-  float envelope_attack_ = 0;
-  float envelope_release_ = 0;
-  // Smoothed gains, so that settings changes don't click.
+  std::vector<float> dry_;
+  // EQ bands at or above Nyquist are skipped.
+  bool eq_band_usable_[AudioEnhancerSettings::kEqBands] = {};
+
+  // Time constants, as one-pole coefficients.
+  float fast_attack_ = 0;        // 1 ms
+  float envelope_release_ = 0;   // 50 ms
+  float bass_attack_ = 0;        // 5 ms
+  float bass_release_ = 0;       // 200 ms
+  float gain_smoothing_ = 0;     // 20 ms
+  float mix_smoothing_ = 0;      // 30 ms
+  float comp_attack_ = 0;        // 10 ms
+  float comp_release_ = 0;       // 150 ms
+  float agc_rms_smoothing_ = 0;  // 3 s
+  float agc_up_ = 0;             // 4 s
+  float agc_down_ = 0;           // 1 s
+  float limiter_release_ = 0;    // 150 ms
+
+  // Smoothed linear gains.
   float preamp_gain_ = 1;
-  float treble_gain_ = 0;
+  float output_gain_ = 1;
   float side_gain_ = 1;
-  float gain_smoothing_ = 0;
-  bool was_enabled_ = false;
-  // Settings the filters were built for.
+  float treble_gain_ = 0;
+  // Wet/dry mix, for clickless on/off.
+  float mix_ = 0;
+  bool active_ = false;
+
+  // Dynamics state.
+  float comp_envelope_ = 0;
+  float comp_gain_db_ = 0;
+  float agc_mean_square_ = 0;
+  float agc_gain_db_ = 0;
+  float limiter_gain_ = 1;
+
   bool filters_built_ = false;
   AudioEnhancerSettings filter_settings_;
-  // Peak limiter.
-  float limiter_gain_ = 1;
-  float limiter_release_ = 0;
 };
 
 }  // namespace starboard
