@@ -181,28 +181,12 @@ void H5vccTizenTube::ShowAlertDialog(
   #endif // BUILDFLAG(IS_ANDROID)
 }
 
-void H5vccTizenTube::SetAudioEnhancement(bool enabled,
-                                         double preamp_db,
-                                         double bass_db,
-                                         double bass_hz,
-                                         double clarity_db,
-                                         double clarity_hz,
-                                         double treble_db,
-                                         double treble_hz,
-                                         double width_db) {
+void H5vccTizenTube::SetAudioEnhancement(const Vector<double>& values) {
   // Cobalt runs as a single process, so the setting reaches the media
   // pipeline directly. It applies to the playing video right away.
-  starboard::AudioEnhancerSettings settings;
-  settings.enabled = enabled;
-  settings.preamp_db = static_cast<float>(preamp_db);
-  settings.bass_db = static_cast<float>(bass_db);
-  settings.bass_hz = static_cast<float>(bass_hz);
-  settings.clarity_db = static_cast<float>(clarity_db);
-  settings.clarity_hz = static_cast<float>(clarity_hz);
-  settings.treble_db = static_cast<float>(treble_db);
-  settings.treble_hz = static_cast<float>(treble_hz);
-  settings.width_db = static_cast<float>(width_db);
-  starboard::SetAudioEnhancerSettings(settings);
+  starboard::SetAudioEnhancerSettings(
+      starboard::AudioEnhancerSettings::FromValues(values.data(),
+                                                   values.size()));
   LOG(INFO) << "[TizenTube audio] settings received from the page: "
             << starboard::GetAudioEnhancerSettings().ToString();
 }

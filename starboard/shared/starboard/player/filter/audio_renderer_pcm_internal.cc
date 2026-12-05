@@ -15,6 +15,7 @@
 #include "starboard/shared/starboard/player/filter/audio_renderer_pcm_internal.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <limits>
 #include <mutex>
 #include <string>
@@ -758,6 +759,14 @@ void AudioRendererPcm::ProcessAudioData() {
                 resampled_audio->data_as_float32(),
                 resampled_audio->frames() * resampled_audio->channels()),
             effects_ns, resampled_audio->frames(), output_sample_rate_);
+        if (audio_enhancer_) {
+          char dynamics[96];
+          snprintf(dynamics, sizeof(dynamics),
+                   "Compresseur %+.1f dB · normalisation %+.1f dB",
+                   audio_enhancer_->compressor_gain_db(),
+                   audio_enhancer_->agc_gain_db());
+          TizenTubeDebugStats::SetAudioEffectDetail(dynamics);
+        }
       }
       time_stretcher_.EnqueueBuffer(std::move(*resampled_audio));
     }

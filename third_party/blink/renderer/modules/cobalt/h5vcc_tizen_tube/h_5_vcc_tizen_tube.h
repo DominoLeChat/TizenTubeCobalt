@@ -66,15 +66,7 @@ class MODULES_EXPORT H5vccTizenTube final
                         ExceptionState& exception_state);
   void ShowAlertDialog(const WTF::String& title,
                         const WTF::String& message);
-  void SetAudioEnhancement(bool enabled,
-                           double preamp_db,
-                           double bass_db,
-                           double bass_hz,
-                           double clarity_db,
-                           double clarity_hz,
-                           double treble_db,
-                           double treble_hz,
-                           double width_db);
+  void SetAudioEnhancement(const Vector<double>& values);
   void SetDebugStatsEnabled(bool enabled);
   WTF::String GetDebugStats();
 
