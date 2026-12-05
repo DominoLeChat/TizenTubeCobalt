@@ -45,6 +45,7 @@
 #include "starboard/shared/starboard/features.h"
 #include "starboard/shared/starboard/media/media_tracing.h"
 #include "starboard/shared/starboard/media/mime_type.h"
+#include "starboard/shared/starboard/player/filter/tizentube_debug_stats.h"
 #include "starboard/shared/starboard/player/filter/video_frame_internal.h"
 #include "third_party/jni_zero/jni_zero.h"
 
@@ -413,6 +414,11 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
       TeardownCodec();
     }
   }
+
+  TizenTubeDebugStats::ReportVideoPipeline(
+      GetMediaVideoCodecName(video_codec_),
+      GetPlayerOutputModeName(output_mode_),
+      tunnel_mode_audio_session_id_.has_value());
 
   SB_LOG(INFO) << "Created VideoDecoder for codec="
                << GetMediaVideoCodecName(video_codec_)

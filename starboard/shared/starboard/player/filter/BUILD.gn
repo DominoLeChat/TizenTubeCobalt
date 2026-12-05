@@ -62,6 +62,8 @@ static_library("filter_based_player_sources") {
     "//starboard/shared/starboard/player/filter/stub_player_components_factory.h",
     "//starboard/shared/starboard/player/filter/stub_video_decoder.cc",
     "//starboard/shared/starboard/player/filter/stub_video_decoder.h",
+    "//starboard/shared/starboard/player/filter/tizentube_debug_stats.cc",
+    "//starboard/shared/starboard/player/filter/tizentube_debug_stats.h",
     "//starboard/shared/starboard/player/filter/video_decoder_internal.h",
     "//starboard/shared/starboard/player/filter/video_frame_cadence_pattern_generator.cc",
     "//starboard/shared/starboard/player/filter/video_frame_cadence_pattern_generator.h",

@@ -23,6 +23,7 @@
 #include "starboard/common/media.h"
 #include "starboard/common/string.h"
 #include "starboard/shared/starboard/media/media_util.h"
+#include "starboard/shared/starboard/player/filter/tizentube_debug_stats.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
@@ -121,6 +122,8 @@ std::unique_ptr<MediaCodecBridge> MediaCodecBridge::CreateAudioMediaCodec(
                   << ".";
     return nullptr;
   }
+
+  TizenTubeDebugStats::ReportAudioDecoder(decoder_name);
 
   JNIEnv* env = AttachCurrentThread();
 

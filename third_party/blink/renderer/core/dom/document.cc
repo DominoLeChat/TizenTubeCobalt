@@ -183,6 +183,7 @@
 #include "third_party/blink/renderer/core/dom/static_node_list.h"
 #include "third_party/blink/renderer/core/dom/text_diff_range.h"
 #include "third_party/blink/renderer/core/dom/tizentube_audio_settings_script.h"
+#include "third_party/blink/renderer/core/dom/tizentube_debug_overlay_script.h"
 #include "third_party/blink/renderer/core/dom/transform_source.h"
 #include "third_party/blink/renderer/core/dom/tree_walker.h"
 #include "third_party/blink/renderer/core/dom/visited_link_state.h"
@@ -4036,6 +4037,11 @@ void Document::ImplicitClose() {
       if (window) {
         ClassicScript::CreateUnspecifiedScript(
             String::FromUTF8(kTizenTubeAudioSettingsScript))
+            ->RunScript(window);
+        // Debug overlay (effects, CPU, bitrates...), off by default. After
+        // the audio script, so that its settings entry comes below that one.
+        ClassicScript::CreateUnspecifiedScript(
+            String::FromUTF8(kTizenTubeDebugOverlayScript))
             ->RunScript(window);
       }
 

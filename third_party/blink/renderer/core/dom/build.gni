@@ -281,6 +281,7 @@ blink_core_sources_dom = [
   "text_visitor.h",
   "throw_on_dynamic_markup_insertion_count_incrementer.h",
   "tizentube_audio_settings_script.h",
+  "tizentube_debug_overlay_script.h",
   "transform_source.h",
   "transform_source_libxslt.cc",
   "transition_pseudo_element_data.h",

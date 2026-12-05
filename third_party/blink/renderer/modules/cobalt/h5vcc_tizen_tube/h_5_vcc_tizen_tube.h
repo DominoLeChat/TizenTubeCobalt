@@ -75,6 +75,8 @@ class MODULES_EXPORT H5vccTizenTube final
                            double treble_db,
                            double treble_hz,
                            double width_db);
+  void SetDebugStatsEnabled(bool enabled);
+  WTF::String GetDebugStats();
 
   bool EnsureReceiverIsBound();
 

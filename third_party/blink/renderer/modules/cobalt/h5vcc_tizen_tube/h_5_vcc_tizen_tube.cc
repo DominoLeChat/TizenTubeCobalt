@@ -27,6 +27,7 @@
 #include "third_party/blink/renderer/platform/wtf/functional.h"
 #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 #include "starboard/shared/starboard/player/filter/audio_enhancer.h"
+#include "starboard/shared/starboard/player/filter/tizentube_debug_stats.h"
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
@@ -204,6 +205,17 @@ void H5vccTizenTube::SetAudioEnhancement(bool enabled,
   starboard::SetAudioEnhancerSettings(settings);
   LOG(INFO) << "[TizenTube audio] settings received from the page: "
             << starboard::GetAudioEnhancerSettings().ToString();
+}
+
+void H5vccTizenTube::SetDebugStatsEnabled(bool enabled) {
+  starboard::TizenTubeDebugStats::SetEnabled(enabled);
+}
+
+WTF::String H5vccTizenTube::GetDebugStats() {
+  // Reads a few small /proc and /sys files; called about once a second while
+  // the debug overlay is shown.
+  return WTF::String::FromUTF8(starboard::TizenTubeDebugStats::ToJson(
+      starboard::GetAudioEnhancerSettings().ToString()));
 }
 
 void H5vccTizenTube::Trace(Visitor* visitor) const {

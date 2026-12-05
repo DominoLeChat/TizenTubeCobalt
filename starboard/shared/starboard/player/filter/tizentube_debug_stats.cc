@@ -1,0 +1,590 @@
+// Copyright 2026 The TizenTube Cobalt Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "starboard/shared/starboard/player/filter/tizentube_debug_stats.h"
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <utility>
+#include <vector>
+
+namespace starboard {
+
+std::atomic<bool> TizenTubeDebugStats::enabled_{false};
+
+namespace {
+
+struct State {
+  std::mutex mutex;
+
+  std::string audio_path;
+  std::string audio_format;
+  std::string audio_codec;
+  std::string audio_decoder;
+  std::string audio_effect_detail;
+  std::string video_decoder;
+  bool video_ndk = false;
+  std::string video_codec;
+  std::string video_output_mode;
+  bool video_tunnel = false;
+
+  // Audio processing since the last ToJson().
+  float peak_in = 0;
+  float peak_out = 0;
+  int64_t processing_ns = 0;
+  double audio_seconds = 0;
+  int64_t buffers = 0;
+  // Since the start of the process. Atomic: reported from the audio sink's
+  // real-time callback, which must never wait for |mutex|.
+  std::atomic<int64_t> underflows{0};
+};
+
+State& GetState() {
+  static State* state = new State();
+  return *state;
+}
+
+// CPU use since the last ToJson(), with its own lock so that the media
+// threads never wait for the /proc reads.
+struct CpuState {
+  std::mutex mutex;
+  int64_t last_wall_ns = 0;
+  int64_t last_process_ticks = -1;
+  std::map<int, int64_t> last_thread_ticks;
+};
+
+CpuState& GetCpuState() {
+  static CpuState* state = new CpuState();
+  return *state;
+}
+
+int64_t NowNs() {
+  timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return static_cast<int64_t>(now.tv_sec) * 1000000000 + now.tv_nsec;
+}
+
+// Reads a small /proc or /sys file with plain system calls (no base:: file
+// helpers, which would assert on the threads where blocking I/O is not
+// allowed; these pseudo files are served from memory).
+bool ReadSmallFile(const char* path, std::string* out) {
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    return false;
+  }
+  char buffer[4096];
+  out->clear();
+  while (out->size() < 64 * 1024) {
+    ssize_t count = read(fd, buffer, sizeof(buffer));
+    if (count < 0 && errno == EINTR) {
+      continue;
+    }
+    if (count <= 0) {
+      break;
+    }
+    out->append(buffer, static_cast<size_t>(count));
+  }
+  close(fd);
+  return !out->empty();
+}
+
+// utime + stime of a /proc/.../stat line, and the thread or process name.
+bool ParseStat(const std::string& stat, int64_t* ticks, std::string* name) {
+  size_t open_paren = stat.find('(');
+  size_t close_paren = stat.rfind(')');
+  if (open_paren == std::string::npos || close_paren == std::string::npos ||
+      close_paren < open_paren) {
+    return false;
+  }
+  if (name) {
+    *name = stat.substr(open_paren + 1, close_paren - open_paren - 1);
+  }
+  // Fields after the name, starting with field 3 (state). utime and stime are
+  // fields 14 and 15.
+  const char* cursor = stat.c_str() + close_paren + 1;
+  int64_t utime = 0;
+  int64_t stime = 0;
+  for (int field = 3; field <= 15; ++field) {
+    while (*cursor == ' ') {
+      ++cursor;
+    }
+    if (!*cursor) {
+      return false;
+    }
+    char* end = nullptr;
+    long long value = strtoll(cursor, &end, 10);
+    if (field == 14) {
+      utime = value;
+    } else if (field == 15) {
+      stime = value;
+    }
+    while (*cursor && *cursor != ' ') {
+      ++cursor;
+    }
+  }
+  *ticks = utime + stime;
+  return true;
+}
+
+// Value of a "Key:   1234 kB" line of /proc/meminfo or /proc/self/status, in
+// kB, or -1.
+int64_t FindKb(const std::string& text, const char* key) {
+  size_t position = text.find(key);
+  if (position == std::string::npos) {
+    return -1;
+  }
+  return strtoll(text.c_str() + position + strlen(key), nullptr, 10);
+}
+
+void AppendNumber(std::string* out, double value, int decimals) {
+  if (!std::isfinite(value)) {
+    out->append("null");
+    return;
+  }
+  char buffer[32];
+  snprintf(buffer, sizeof(buffer), "%.*f", decimals, value);
+  out->append(buffer);
+}
+
+void AppendString(std::string* out, const std::string& value) {
+  out->push_back('"');
+  out->append(TizenTubeDebugStats::EscapeJson(value));
+  out->push_back('"');
+}
+
+void AppendKey(std::string* out, const char* key, bool* first) {
+  if (!*first) {
+    out->push_back(',');
+  }
+  *first = false;
+  out->push_back('"');
+  out->append(key);
+  out->append("\":");
+}
+
+bool IsSoftwareDecoder(const std::string& name) {
+  static const char* const kSoftwarePrefixes[] = {"c2.android.", "OMX.google.",
+                                                  "c2.google."};
+  for (const char* prefix : kSoftwarePrefixes) {
+    if (name.compare(0, strlen(prefix), prefix) == 0) {
+      return true;
+    }
+  }
+  return name.find("ffmpeg") != std::string::npos ||
+         name.find("dav1d") != std::string::npos ||
+         name.find("libgav1") != std::string::npos;
+}
+
+// CPU part of the JSON.
+void AppendCpu(std::string* out) {
+  CpuState& state = GetCpuState();
+  std::lock_guard lock(state.mutex);
+  const long ticks_per_second = sysconf(_SC_CLK_TCK);
+  const long cores = std::max(1L, sysconf(_SC_NPROCESSORS_ONLN));
+  const int64_t now = NowNs();
+  const double elapsed =
+      state.last_wall_ns > 0 ? (now - state.last_wall_ns) / 1e9 : 0;
+
+  bool first = true;
+  out->append("{");
+  AppendKey(out, "cores", &first);
+  AppendNumber(out, cores, 0);
+
+  std::string text;
+  int64_t process_ticks = -1;
+  if (ReadSmallFile("/proc/self/stat", &text) &&
+      ParseStat(text, &process_ticks, nullptr)) {
+    if (state.last_process_ticks >= 0 && elapsed > 0.05 &&
+        ticks_per_second > 0) {
+      double busy = (process_ticks - state.last_process_ticks) /
+                    static_cast<double>(ticks_per_second);
+      // Share of all the cores, and in "top" style (100 = one full core).
+      AppendKey(out, "process", &first);
+      AppendNumber(out, 100.0 * busy / elapsed / cores, 1);
+      AppendKey(out, "processOfOneCore", &first);
+      AppendNumber(out, 100.0 * busy / elapsed, 1);
+    }
+    state.last_process_ticks = process_ticks;
+  }
+
+  // The busiest threads (decoders, compositor, JavaScript...).
+  std::map<int, int64_t> thread_ticks;
+  std::vector<std::pair<double, std::string>> busiest;
+  if (DIR* tasks = opendir("/proc/self/task")) {
+    while (dirent* entry = readdir(tasks)) {
+      int tid = atoi(entry->d_name);
+      if (tid <= 0 || thread_ticks.size() >= 512) {
+        continue;
+      }
+      char path[64];
+      snprintf(path, sizeof(path), "/proc/self/task/%d/stat", tid);
+      int64_t ticks = 0;
+      std::string name;
+      if (!ReadSmallFile(path, &text) || !ParseStat(text, &ticks, &name)) {
+        continue;
+      }
+      thread_ticks[tid] = ticks;
+      auto previous = state.last_thread_ticks.find(tid);
+      if (previous != state.last_thread_ticks.end() && elapsed > 0.05 &&
+          ticks_per_second > 0) {
+        double percent = 100.0 * (ticks - previous->second) /
+                         static_cast<double>(ticks_per_second) / elapsed;
+        if (percent >= 0.5) {
+          busiest.emplace_back(percent, name);
+        }
+      }
+    }
+    closedir(tasks);
+  }
+  state.last_thread_ticks = std::move(thread_ticks);
+  std::sort(busiest.begin(), busiest.end(),
+            [](const auto& a, const auto& b) { return a.first > b.first; });
+  if (busiest.size() > 4) {
+    busiest.resize(4);
+  }
+  AppendKey(out, "threadCount", &first);
+  AppendNumber(out, state.last_thread_ticks.size(), 0);
+  AppendKey(out, "threads", &first);
+  out->append("[");
+  for (size_t i = 0; i < busiest.size(); ++i) {
+    if (i) {
+      out->push_back(',');
+    }
+    out->append("{\"name\":");
+    AppendString(out, busiest[i].second);
+    out->append(",\"pct\":");
+    AppendNumber(out, busiest[i].first, 1);
+    out->append("}");
+  }
+  out->append("]");
+
+  // Current frequency of each core, in MHz (0 when the core is off).
+  AppendKey(out, "freqMhz", &first);
+  out->append("[");
+  for (long cpu = 0; cpu < std::min(cores, 16L); ++cpu) {
+    char path[96];
+    snprintf(path, sizeof(path),
+             "/sys/devices/system/cpu/cpu%ld/cpufreq/scaling_cur_freq", cpu);
+    if (cpu) {
+      out->push_back(',');
+    }
+    AppendNumber(
+        out, ReadSmallFile(path, &text) ? atoll(text.c_str()) / 1000 : 0, 0);
+  }
+  out->append("]");
+
+  // Hottest thermal zone, to spot throttling.
+  double hottest = -1;
+  std::string hottest_zone;
+  for (int zone = 0; zone < 16; ++zone) {
+    char path[64];
+    snprintf(path, sizeof(path), "/sys/class/thermal/thermal_zone%d/temp",
+             zone);
+    if (!ReadSmallFile(path, &text)) {
+      continue;
+    }
+    double temperature = atof(text.c_str());
+    if (temperature > 1000) {
+      temperature /= 1000;  // Millidegrees.
+    }
+    if (temperature <= 0 || temperature > 150 || temperature <= hottest) {
+      continue;
+    }
+    hottest = temperature;
+    snprintf(path, sizeof(path), "/sys/class/thermal/thermal_zone%d/type",
+             zone);
+    hottest_zone = ReadSmallFile(path, &text) ? text : std::string();
+    while (!hottest_zone.empty() &&
+           (hottest_zone.back() == '\n' || hottest_zone.back() == ' ')) {
+      hottest_zone.pop_back();
+    }
+  }
+  if (hottest > 0) {
+    AppendKey(out, "tempC", &first);
+    AppendNumber(out, hottest, 1);
+    AppendKey(out, "tempZone", &first);
+    AppendString(out, hottest_zone);
+  }
+  out->append("}");
+
+  state.last_wall_ns = now;
+}
+
+void AppendMemory(std::string* out) {
+  bool first = true;
+  out->append("{");
+  std::string text;
+  if (ReadSmallFile("/proc/self/status", &text)) {
+    int64_t rss = FindKb(text, "VmRSS:");
+    if (rss >= 0) {
+      AppendKey(out, "rssMb", &first);
+      AppendNumber(out, rss / 1024.0, 0);
+    }
+  }
+  if (ReadSmallFile("/proc/meminfo", &text)) {
+    int64_t total = FindKb(text, "MemTotal:");
+    int64_t available = FindKb(text, "MemAvailable:");
+    if (total > 0) {
+      AppendKey(out, "totalMb", &first);
+      AppendNumber(out, total / 1024.0, 0);
+    }
+    if (available >= 0) {
+      AppendKey(out, "availableMb", &first);
+      AppendNumber(out, available / 1024.0, 0);
+    }
+  }
+  out->append("}");
+}
+
+}  // namespace
+
+// static
+void TizenTubeDebugStats::SetEnabled(bool enabled) {
+  if (enabled && !IsEnabled()) {
+    // Start the measurements from scratch.
+    State& state = GetState();
+    std::lock_guard lock(state.mutex);
+    state.peak_in = state.peak_out = 0;
+    state.processing_ns = 0;
+    state.audio_seconds = 0;
+    state.buffers = 0;
+  }
+  enabled_.store(enabled, std::memory_order_relaxed);
+}
+
+// static
+void TizenTubeDebugStats::ReportAudioPath(const std::string& path,
+                                          const std::string& format,
+                                          const std::string& codec) {
+  State& state = GetState();
+  std::lock_guard lock(state.mutex);
+  state.audio_path = path;
+  state.audio_format = format;
+  state.audio_codec = codec;
+}
+
+// static
+void TizenTubeDebugStats::ReportAudioDecoder(const std::string& decoder_name) {
+  State& state = GetState();
+  std::lock_guard lock(state.mutex);
+  state.audio_decoder = decoder_name;
+}
+
+// static
+void TizenTubeDebugStats::ReportVideoDecoder(const std::string& decoder_name,
+                                             bool ndk) {
+  State& state = GetState();
+  std::lock_guard lock(state.mutex);
+  state.video_decoder = decoder_name;
+  state.video_ndk = ndk;
+}
+
+// static
+void TizenTubeDebugStats::ReportVideoPipeline(const std::string& codec,
+                                              const std::string& output_mode,
+                                              bool tunnel_mode) {
+  State& state = GetState();
+  std::lock_guard lock(state.mutex);
+  state.video_codec = codec;
+  state.video_output_mode = output_mode;
+  state.video_tunnel = tunnel_mode;
+}
+
+// static
+void TizenTubeDebugStats::ReportAudioProcessing(float peak_in,
+                                                float peak_out,
+                                                int64_t processing_ns,
+                                                int frames,
+                                                int sample_rate) {
+  if (sample_rate <= 0 || frames <= 0) {
+    return;
+  }
+  State& state = GetState();
+  std::lock_guard lock(state.mutex);
+  state.peak_in = std::max(state.peak_in, peak_in);
+  state.peak_out = std::max(state.peak_out, peak_out);
+  state.processing_ns += processing_ns;
+  state.audio_seconds += static_cast<double>(frames) / sample_rate;
+  ++state.buffers;
+}
+
+// static
+void TizenTubeDebugStats::ReportAudioUnderflow() {
+  GetState().underflows.fetch_add(1, std::memory_order_relaxed);
+}
+
+// static
+float TizenTubeDebugStats::Peak(const float* samples, int count) {
+  float peak = 0;
+  for (int i = 0; i < count; ++i) {
+    peak = std::max(peak, std::fabs(samples[i]));
+  }
+  return peak;
+}
+
+// static
+int64_t TizenTubeDebugStats::MonotonicNowNs() {
+  return NowNs();
+}
+
+// static
+void TizenTubeDebugStats::SetAudioEffectDetail(const std::string& detail) {
+  State& state = GetState();
+  std::lock_guard lock(state.mutex);
+  state.audio_effect_detail = detail;
+}
+
+// static
+double TizenTubeDebugStats::ToDbfs(double level) {
+  if (!(level > 1e-6)) {
+    return -120;
+  }
+  return 20 * std::log10(level);
+}
+
+// static
+std::string TizenTubeDebugStats::EscapeJson(const std::string& value) {
+  std::string out;
+  out.reserve(value.size());
+  for (unsigned char c : value) {
+    switch (c) {
+      case '"':
+        out.append("\\\"");
+        break;
+      case '\\':
+        out.append("\\\\");
+        break;
+      case '\n':
+        out.append("\\n");
+        break;
+      case '\r':
+        out.append("\\r");
+        break;
+      case '\t':
+        out.append("\\t");
+        break;
+      default:
+        if (c < 0x20) {
+          char buffer[8];
+          snprintf(buffer, sizeof(buffer), "\\u%04x", c);
+          out.append(buffer);
+        } else {
+          out.push_back(static_cast<char>(c));
+        }
+    }
+  }
+  return out;
+}
+
+// static
+std::string TizenTubeDebugStats::ToJson(const std::string& effects_settings) {
+  std::string out;
+  out.reserve(2048);
+  bool first = true;
+  out.append("{");
+  AppendKey(&out, "abi", &first);
+  AppendString(&out, sizeof(void*) == 8 ? "64 bits" : "32 bits");
+
+  // Media state, under the lock (no I/O there).
+  {
+    State& state = GetState();
+    std::lock_guard lock(state.mutex);
+
+    // Audio.
+    AppendKey(&out, "audio", &first);
+    {
+      bool audio_first = true;
+      out.append("{");
+      AppendKey(&out, "path", &audio_first);
+      AppendString(&out, state.audio_path);
+      AppendKey(&out, "format", &audio_first);
+      AppendString(&out, state.audio_format);
+      AppendKey(&out, "codec", &audio_first);
+      AppendString(&out, state.audio_codec);
+      AppendKey(&out, "decoder", &audio_first);
+      AppendString(&out, state.audio_decoder);
+      AppendKey(&out, "effects", &audio_first);
+      AppendString(&out, effects_settings);
+      AppendKey(&out, "effectDetail", &audio_first);
+      AppendString(&out, state.audio_effect_detail);
+      AppendKey(&out, "underflows", &audio_first);
+      AppendNumber(&out, state.underflows.load(std::memory_order_relaxed), 0);
+      AppendKey(&out, "buffers", &audio_first);
+      AppendNumber(&out, state.buffers, 0);
+      if (state.buffers > 0) {
+        AppendKey(&out, "peakInDb", &audio_first);
+        AppendNumber(&out, ToDbfs(state.peak_in), 1);
+        AppendKey(&out, "peakOutDb", &audio_first);
+        AppendNumber(&out, ToDbfs(state.peak_out), 1);
+        // Processing time as a share of the audio duration (of one core).
+        AppendKey(&out, "dspLoad", &audio_first);
+        AppendNumber(&out,
+                     state.audio_seconds > 0 ? 100.0 * state.processing_ns /
+                                                   1e9 / state.audio_seconds
+                                             : 0,
+                     2);
+        AppendKey(&out, "dspUsPerBuffer", &audio_first);
+        AppendNumber(&out, state.processing_ns / 1e3 / state.buffers, 0);
+      }
+      out.append("}");
+    }
+    state.peak_in = state.peak_out = 0;
+    state.processing_ns = 0;
+    state.audio_seconds = 0;
+    state.buffers = 0;
+
+    // Video.
+    AppendKey(&out, "video", &first);
+    {
+      bool video_first = true;
+      out.append("{");
+      AppendKey(&out, "decoder", &video_first);
+      AppendString(&out, state.video_decoder);
+      if (!state.video_decoder.empty()) {
+        AppendKey(&out, "hardware", &video_first);
+        out.append(IsSoftwareDecoder(state.video_decoder) ? "false" : "true");
+        AppendKey(&out, "ndk", &video_first);
+        out.append(state.video_ndk ? "true" : "false");
+      }
+      AppendKey(&out, "codec", &video_first);
+      AppendString(&out, state.video_codec);
+      AppendKey(&out, "outputMode", &video_first);
+      AppendString(&out, state.video_output_mode);
+      AppendKey(&out, "tunnel", &video_first);
+      out.append(state.video_tunnel ? "true" : "false");
+      out.append("}");
+    }
+  }
+
+  // CPU and memory, from /proc and /sys.
+  AppendKey(&out, "cpu", &first);
+  AppendCpu(&out);
+  AppendKey(&out, "memory", &first);
+  AppendMemory(&out);
+  out.append("}");
+  return out;
+}
+
+}  // namespace starboard

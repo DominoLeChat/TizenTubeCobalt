@@ -217,6 +217,10 @@ class AudioRendererPcm : public AudioRenderer,
 
   std::atomic<int32_t> sink_callbacks_since_last_check_{0};
 #endif  // SB_PLAYER_FILTER_ENABLE_STATE_CHECK
+
+  // For the TizenTube debug overlay.
+  const SbMediaAudioCodec audio_codec_;
+  int output_sample_rate_ = 0;
 };
 
 }  // namespace starboard

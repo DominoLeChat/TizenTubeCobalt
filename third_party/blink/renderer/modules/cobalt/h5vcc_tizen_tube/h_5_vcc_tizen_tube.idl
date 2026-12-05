@@ -35,4 +35,8 @@ interface H5vccTizenTube {
   void SetAudioEnhancement(boolean enabled, double preampDb, double bassDb,
                            double bassHz, double clarityDb, double clarityHz,
                            double trebleDb, double trebleHz, double widthDb);
+  // TizenTube debug overlay: switches the per-buffer audio measurements on or
+  // off, and returns the media pipeline state, CPU and memory use as JSON.
+  void SetDebugStatsEnabled(boolean enabled);
+  DOMString GetDebugStats();
 };

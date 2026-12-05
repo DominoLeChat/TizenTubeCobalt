@@ -28,6 +28,7 @@
 #include "starboard/common/log.h"
 #include "starboard/common/media.h"
 #include "starboard/common/string.h"
+#include "starboard/shared/starboard/player/filter/tizentube_debug_stats.h"
 
 namespace starboard {
 namespace {
@@ -128,6 +129,7 @@ DefaultMediaCodecFactory::CreateVideoMediaCodec(
         platform_options.require_software_codec,
         platform_options.max_input_size);
     if (ndk_bridge) {
+      TizenTubeDebugStats::ReportVideoDecoder(decoder_name, /*ndk=*/true);
       return ndk_bridge;
     }
     SB_LOG(WARNING)
@@ -138,6 +140,7 @@ DefaultMediaCodecFactory::CreateVideoMediaCodec(
       video_codec, decoder_name, mime, frame_size_hint, fps, max_frame_size,
       handler, j_surface, j_media_crypto, color_metadata, platform_options);
   if (jni_result) {
+    TizenTubeDebugStats::ReportVideoDecoder(decoder_name, /*ndk=*/false);
     return std::move(jni_result.value());
   }
   return Failure(jni_result.error());
