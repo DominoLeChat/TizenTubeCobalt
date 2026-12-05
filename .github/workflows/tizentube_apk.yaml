@@ -166,6 +166,16 @@ jobs:
           if [[ "${BUILD_ARM}" == "true" ]]; then test -f dist/TizenTubeCobalt-armeabi-v7a.apk; fi
           if [[ "${BUILD_ARM64}" == "true" ]]; then test -f dist/TizenTubeCobalt-arm64-v8a.apk; fi
 
+      # Release notes written for this version, if any:
+      # .github/tizentube/release-notes/<tag>.md at the released commit.
+      - name: Get release notes
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.setup.outputs.sha }}
+          path: src
+          sparse-checkout: .github/tizentube/release-notes
+          persist-credentials: false
+
       - name: Publish release
         shell: bash
         env:
@@ -175,16 +185,25 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          # The in-app updater picks the asset whose name contains "arm.apk"
-          # (32-bit) or "arm64.apk" (64-bit).
+          # The in-app updater picks the asset whose name ends with "-arm.apk"
+          # (32-bit) or "-arm64.apk" (64-bit).
           mv dist/TizenTubeCobalt-armeabi-v7a.apk "dist/TizenTubeCobalt-${TAG}-arm.apk" 2>/dev/null || true
           mv dist/TizenTubeCobalt-arm64-v8a.apk "dist/TizenTubeCobalt-${TAG}-arm64.apk" 2>/dev/null || true
-          flags=(--title "TizenTube Cobalt ${TAG}" --generate-notes --target "${SHA}")
+          notes="src/.github/tizentube/release-notes/${TAG}.md"
+          flags=(--title "TizenTube Cobalt ${TAG}" --target "${SHA}")
+          if [[ -f "${notes}" ]]; then
+            flags+=(--notes-file "${notes}")
+          else
+            flags+=(--generate-notes)
+          fi
           if [[ "${EVENT}" == "workflow_dispatch" ]]; then
             flags+=(--prerelease)
           fi
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${TAG}" dist/*.apk --clobber --repo "${GITHUB_REPOSITORY}"
+            if [[ -f "${notes}" ]]; then
+              gh release edit "${TAG}" --notes-file "${notes}" --repo "${GITHUB_REPOSITORY}"
+            fi
           else
             gh release create "${TAG}" dist/*.apk --repo "${GITHUB_REPOSITORY}" "${flags[@]}"
           fi

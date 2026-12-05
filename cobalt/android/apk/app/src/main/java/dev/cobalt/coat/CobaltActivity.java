@@ -16,6 +16,7 @@ package dev.cobalt.coat;
 
 import static dev.cobalt.util.Log.TAG;
 
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
@@ -495,7 +496,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
     super.onCreate(savedInstanceState);
 
     startDIALServers();
-    
+
     setupStartupGuard();
     createContent(savedInstanceState);
     if (!NetworkChangeNotifier.isInitialized()) {
@@ -565,13 +566,24 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
    * BootCompleteReceiver didn't trigger or if the app is started before boot completed.
    */
   private void startDIALServers() {
-    try {
-      DIALServer.getInstance().start(this);
-      DiscoveryServer.getInstance().start(this);
-      Log.i(TAG, "DIAL servers started");
-    } catch (Exception e) {
-      Log.e(TAG, "Failed to start DIAL servers: " + e.getMessage());
-    }
+    // Opening the sockets and joining the SSDP multicast group used to run on the UI thread
+    // before anything else at startup. Casting discovery does not need to be ready before the
+    // first frame, so it now starts on a background thread.
+    final Context appContext = getApplicationContext();
+    Thread starter =
+        new Thread(
+            () -> {
+              try {
+                DIALServer.getInstance().start(appContext);
+                DiscoveryServer.getInstance().start(appContext);
+                Log.i(TAG, "DIAL servers started");
+              } catch (Exception e) {
+                Log.e(TAG, "Failed to start DIAL servers: " + e.getMessage());
+              }
+            },
+            "DIALStarter");
+    starter.setPriority(Thread.MIN_PRIORITY);
+    starter.start();
   }
 
   /**
@@ -591,7 +603,10 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
     
     // Start DIAL servers for casting discovery
     startDIALServers();
-    
+
+    // Background update check and download, see TizenTubeUpdater.
+    TizenTubeUpdater.getInstance(this).onActivityStarted(this);
+
     if (isDevelopmentBuild()) {
       getStarboardBridge().getAudioOutputManager().dumpAllOutputDevices();
       MediaCodecCapabilitiesLogger.dumpAllDecoders();
@@ -657,6 +672,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
     if (isNvidiaShield()) {
       unregisterDisplayListener();
     }
+    TizenTubeUpdater.getInstance(this).onActivityStopped(this);
     super.onStop();
 
     if (useStarboardLifeCycle()) {

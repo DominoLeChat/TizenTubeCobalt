@@ -58,8 +58,11 @@
             android:icon="@mipmap/ic_app"
             android:banner="@drawable/app_banner"
             android:zygotePreloadName="org.chromium.content_public.app.ZygotePreload"
-            {# Always enable debuggable=true for development. This manifest is only used for the development shell (CoAT) and does not affect the production Kimono app. #}
-            android:debuggable="true"
+            {# TizenTube: this manifest is the one of the released app, so it is not debuggable.
+               A debuggable app runs with CheckJNI on every JNI call and without ART's
+               optimized startup code, which made startup and media playback slower,
+               above all on the 32-bit SHIELD TV. profileable below still allows
+               profiling (simpleperf, Perfetto) on release devices. #}
             android:label="{% block application_label %}TizenTube{% endblock %}">
         {# Always enable profileable for development. This manifest is only used for the development shell (CoAT) and does not affect the production Kimono app. #}
         <profileable android:shell="true" android:enabled="true" />
