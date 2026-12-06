@@ -733,6 +733,8 @@ void AudioRendererPcm::ProcessAudioData() {
       const bool measure_effects = TizenTubeDebugStats::IsEnabled();
       float peak_in = 0;
       int64_t effects_start_ns = 0;
+      int limited_frames = 0;
+      float limiter_min_gain = 1.f;
       if (measure_effects) {
         peak_in = TizenTubeDebugStats::Peak(
             resampled_audio->data_as_float32(),
@@ -749,6 +751,8 @@ void AudioRendererPcm::ProcessAudioData() {
         }
         audio_enhancer_->Process(resampled_audio->data_as_float32(),
                                  resampled_audio->frames(), settings);
+        // Taken on every buffer, so the overlay only sees this buffer's.
+        audio_enhancer_->TakeLimiterStats(&limited_frames, &limiter_min_gain);
       }
       if (measure_effects) {
         const int64_t effects_ns =
@@ -758,7 +762,8 @@ void AudioRendererPcm::ProcessAudioData() {
             TizenTubeDebugStats::Peak(
                 resampled_audio->data_as_float32(),
                 resampled_audio->frames() * resampled_audio->channels()),
-            effects_ns, resampled_audio->frames(), output_sample_rate_);
+            effects_ns, resampled_audio->frames(), output_sample_rate_,
+            limited_frames, limiter_min_gain);
         if (audio_enhancer_) {
           char dynamics[96];
           snprintf(dynamics, sizeof(dynamics),

@@ -48,6 +48,8 @@ constexpr float kAgcGateDb = -60.f;
 constexpr float kAgcMinGainDb = -12.f;
 // Peak limiter ceiling (-1 dBFS).
 constexpr float kLimiterCeiling = 0.89f;
+// Below this gain (-0.05 dB) the limiter counts as working.
+constexpr float kLimiterActiveGain = 0.9943f;
 
 std::mutex g_settings_mutex;
 Settings g_settings;
@@ -411,6 +413,13 @@ void AudioEnhancer::Reset() {
   limiter_gain_ = 1;
 }
 
+void AudioEnhancer::TakeLimiterStats(int* limited_frames, float* min_gain) {
+  *limited_frames = limited_frames_;
+  *min_gain = limiter_min_gain_;
+  limited_frames_ = 0;
+  limiter_min_gain_ = 1;
+}
+
 void AudioEnhancer::Process(float* samples, int frames) {
   Process(samples, frames, GetAudioEnhancerSettings());
 }
@@ -628,6 +637,10 @@ void AudioEnhancer::Process(float* samples,
       if (target_limit - limiter_gain_ < 1e-3f) {
         limiter_gain_ = target_limit;
       }
+    }
+    if (limiter_gain_ < kLimiterActiveGain) {
+      ++limited_frames_;
+      limiter_min_gain_ = std::min(limiter_min_gain_, limiter_gain_);
     }
     for (int c = 0; c < channels_; ++c) {
       x[c] = std::clamp(x[c] * limiter_gain_, -1.f, 1.f);

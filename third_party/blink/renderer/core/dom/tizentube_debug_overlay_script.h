@@ -217,6 +217,108 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     if (value <= -119) return 'silence';
     return (value > 0 ? '+' : '') + fixed(value, 1) + ' dBFS';
   }
+  // Longest line, in characters: longer ones are wrapped by the overlay itself
+  // (the TV's layout does not always wrap the box's text at its edge).
+  var MAX_CHARS = 60;
+  function wrap(text) {
+    if (text.length <= MAX_CHARS) return [text];
+    var indent = /^ */.exec(text)[0] + '  ';
+    var words = text.trim().split(' ');
+    var out = [];
+    var line = /^ */.exec(text)[0];
+    var lineHasWord = false;
+    for (var i = 0; i < words.length; i++) {
+      var word = words[i];
+      if (lineHasWord && line.length + 1 + word.length > MAX_CHARS) {
+        out.push(line);
+        // Do not start a line with a separator.
+        if (word === '·') continue;
+        line = indent;
+        lineHasWord = false;
+      }
+      line += (lineHasWord ? ' ' : '') + word;
+      lineHasWord = true;
+    }
+    out.push(line);
+    return out;
+  }
+
+  function signedDb(value) {
+    return (value > 0 ? '+' : value < 0 ? '-' : '') +
+           String(Math.abs(Math.round(value * 10) / 10)).replace('.', ',') +
+           ' dB';
+  }
+  function hz(value) {
+    return value >= 1000 ?
+        String(Math.round(value / 100) / 10).replace('.', ',') + ' kHz' :
+        Math.round(value) + ' Hz';
+  }
+  var EQ_LABELS = ['31', '62', '125', '250', '500', '1k', '2k', '4k', '8k',
+                   '16k'];
+  var BASS_MODES = ['naturelles', 'dynamiques', 'psychoacoustiques'];
+  var CROSSFEED = ['', 'Meier', 'Chu Moy', 'bs2b'];
+
+  // The native effect settings ("enabled=1 preamp=-1.0dB eq=[...]dB ...",
+  // AudioEnhancerSettings::ToString()) in words, active effects only, in the
+  // menu's terms: e.g. treble=-18dB is "aigus recréés +3", which adds
+  // regenerated treble 18 dB under the source band; agc=-100dB is "off".
+  function describeEffects(text) {
+    var v = {};
+    var re = /(\w+)=(\[[^\]]*\]|\S+)/g;
+    var m;
+    while ((m = re.exec(text))) v[m[1]] = m[2];
+    function num(value) {
+      var n = parseFloat(value);
+      return isNaN(n) ? 0 : n;
+    }
+    var on = [];
+    var preamp = num(v.preamp);
+    if (preamp) on.push('préampli ' + signedDb(preamp));
+    if (v.eq) {
+      var bands = v.eq.replace(/[\[\]]|dB/g, '').split(',');
+      var eq = [];
+      for (var i = 0; i < bands.length; i++) {
+        var gain = num(bands[i]);
+        if (gain) {
+          eq.push(EQ_LABELS[i] + (gain > 0 ? '+' : '-') + Math.abs(gain));
+        }
+      }
+      if (eq.length) on.push('égaliseur ' + eq.join(' '));
+    }
+    m = /^mode(\d):([-+\d.]+)dB@([\d.]+)Hz/.exec(v.bass || '');
+    if (m && num(m[2]) > 0) {
+      on.push('basses ' + (BASS_MODES[+m[1]] || m[1]) + ' ' +
+              signedDb(num(m[2])) + ' sous ' + hz(num(m[3])));
+    }
+    m = /^([-+\d.]+)dB@([\d.]+)Hz/.exec(v.clarity || '');
+    if (m && num(m[1]) > 0) {
+      on.push('clarté ' + signedDb(num(m[1])) + ' à ' + hz(num(m[2])));
+    }
+    m = /^([-+\d.]+)dB@([\d.]+)Hz/.exec(v.treble || '');
+    if (m && num(m[1]) >= -40) {
+      var level = Math.round((num(m[1]) + 27) / 3);
+      on.push('aigus recréés ' + (level >= 1 && level <= 6 ?
+                                      '+' + level :
+                                      signedDb(num(m[1]))) +
+              ' au-dessus de ' + hz(num(m[2])));
+    }
+    m = /^([-+\d.]+)dB:([\d.]+)/.exec(v.comp || '');
+    if (m && num(m[2]) > 1) {
+      on.push('compresseur ' + signedDb(num(m[1])) + ', ' +
+              String(num(m[2])).replace('.', ',') + ':1');
+    }
+    m = /^([-+\d.]+)dB\(max\+([\d.]+)\)/.exec(v.agc || '');
+    if (m && num(m[1]) >= -30) {
+      on.push('normalisation ' + Math.round(num(m[1])) + ' dBFS (max +' +
+              Math.round(num(m[2])) + ' dB)');
+    }
+    if (num(v.width) > 0) on.push('stéréo élargie ' + signedDb(num(v.width)));
+    var crossfeed = Math.round(num(v.crossfeed));
+    if (crossfeed > 0) on.push('crossfeed ' + (CROSSFEED[crossfeed] || crossfeed));
+    if (num(v.output)) on.push('sortie ' + signedDb(num(v.output)));
+    return on;
+  }
+
   function codecOf(mime) {
     var m = /codecs="?([^";]+)/.exec(mime || '');
     return m ? m[1] : (mime || '?');
@@ -254,8 +356,15 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     (document.body || document.documentElement).appendChild(box);
   }
 
-  function render(lines) {
+  function render(input) {
     if (!box || !box.parentNode) createBox();
+    var lines = [];
+    for (var k = 0; k < input.length; k++) {
+      var parts = wrap(input[k][0]);
+      for (var p = 0; p < parts.length; p++) {
+        lines.push([parts[p], input[k][1]]);
+      }
+    }
     for (var i = 0; i < lines.length; i++) {
       var node = lineNodes[i];
       if (!node) {
@@ -423,17 +532,35 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
                   'l\'ampli/TV', WARN]);
     } else if (typeof na.effects === 'string' && na.effects) {
       var on = /enabled=1/.test(na.effects);
-      lines.push(['  Effets ' + (on ? 'ACTIFS' : 'désactivés') + ' : ' +
-                  na.effects.replace(/enabled=\d\s*/, ''),
-                  on ? OK : NORMAL]);
+      var effects = describeEffects(na.effects);
+      var head = '  Effets ' + (on ? 'ACTIFS' : 'désactivés') + ' : ';
+      if (!effects.length) effects = ['aucun réglé'];
+      // Whole effects per line, so that none is cut in two.
+      var text = head + effects[0];
+      for (var e = 1; e < effects.length; e++) {
+        if (text.length + 3 + effects[e].length > MAX_CHARS) {
+          lines.push([text, on ? OK : NORMAL]);
+          text = '    ' + effects[e];
+        } else {
+          text += ' · ' + effects[e];
+        }
+      }
+      lines.push([text, on ? OK : NORMAL]);
     }
     if (na.effectDetail) lines.push(['  ' + na.effectDetail]);
     if (!passthrough && typeof na.peakInDb === 'number') {
-      var limiting = /enabled=1/.test(na.effects || '') &&
-                     na.peakOutDb >= -1.3;
+      // The limiter's own report (gain reduction, share of the time); older
+      // builds only gave the output peak, at the -1 dBFS ceiling.
+      var limiterPct = typeof na.limiterPct === 'number' ? na.limiterPct :
+          /enabled=1/.test(na.effects || '') && na.peakOutDb >= -1.3 ? -1 : 0;
       lines.push(['  Crête entrée ' + db(na.peakInDb) + ' → sortie ' +
-                  db(na.peakOutDb) + (limiting ? ' · limiteur actif' : ''),
-                  limiting ? WARN : NORMAL]);
+                  db(na.peakOutDb) + (limiterPct < 0 ? ' · limiteur actif' : ''),
+                  limiterPct < 0 ? WARN : NORMAL]);
+      if (limiterPct > 0) {
+        lines.push(['  Limiteur ' + signedDb(na.limiterDb || 0) + ' au plus, ' +
+                    (limiterPct < 1 ? '< 1' : fixed(limiterPct, 0)) +
+                    ' % du temps', limiterPct >= 10 ? WARN : NORMAL]);
+      }
       lines.push(['  Coût effets ' + fixed(na.dspLoad || 0, 2) +
                   ' % d\'un cœur (' + (na.dspUsPerBuffer || 0) +
                   ' µs/tampon)']);
@@ -590,6 +717,9 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     toggle: function() {
       if (timer) hide(); else show();
     },
+    // Formatting, for tests.
+    describeEffects: describeEffects,
+    wrap: wrap,
     // Raw values, for logcat or the remote inspector.
     snapshot: function() {
       return {native: nativeStats(), video: streams.video,
