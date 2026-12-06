@@ -59,6 +59,9 @@ TEST(TizenTubeDebugStatsTest, ReportsMediaStateAndResetsLevels) {
   EXPECT_TRUE(Contains(json, "\"peakOutDb\":0.0"));
   // 48 us of processing for 100 ms of audio.
   EXPECT_TRUE(Contains(json, "\"dspLoad\":0.05"));
+  // No limiting reported.
+  EXPECT_TRUE(Contains(json, "\"limiterDb\":0.0"));
+  EXPECT_TRUE(Contains(json, "\"limiterPct\":0.0"));
   EXPECT_TRUE(Contains(json, "\"hardware\":true"));
   EXPECT_TRUE(Contains(json, "\"cpu\":{"));
   EXPECT_TRUE(Contains(json, "\"memory\":{"));
@@ -67,6 +70,15 @@ TEST(TizenTubeDebugStatsTest, ReportsMediaStateAndResetsLevels) {
   json = TizenTubeDebugStats::ToJson("");
   EXPECT_TRUE(Contains(json, "\"buffers\":0"));
   EXPECT_FALSE(Contains(json, "peakInDb"));
+
+  // Limiter: 1200 of 9600 frames, down to -3 dB at most.
+  TizenTubeDebugStats::ReportAudioProcessing(0.5f, 0.9f, 0, 4800, 48000, 1200,
+                                             0.708f);
+  TizenTubeDebugStats::ReportAudioProcessing(0.5f, 0.9f, 0, 4800, 48000, 0,
+                                             0.9f);
+  json = TizenTubeDebugStats::ToJson("");
+  EXPECT_TRUE(Contains(json, "\"limiterDb\":-3.0"));
+  EXPECT_TRUE(Contains(json, "\"limiterPct\":12.5"));
 
   TizenTubeDebugStats::ReportVideoDecoder("c2.android.av1.decoder", false);
   EXPECT_TRUE(Contains(TizenTubeDebugStats::ToJson(""), "\"hardware\":false"));

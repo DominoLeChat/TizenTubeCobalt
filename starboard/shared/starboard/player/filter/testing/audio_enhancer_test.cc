@@ -270,6 +270,35 @@ TEST(AudioEnhancerTest, LimiterKeepsPeaksBelowFullScale) {
   }
 }
 
+TEST(AudioEnhancerTest, ReportsWhatTheLimiterDid) {
+  AudioEnhancerSettings settings = On();
+  settings.preamp_db = -1;
+  AudioEnhancer enhancer(2, kSampleRate);
+  int limited_frames = -1;
+  float min_gain = 0;
+
+  // Quiet: the limiter never acts.
+  std::vector<float> quiet = MakeStereoSine(1000, 0.5, kSampleRate);
+  RunEnhancer(&enhancer, &quiet, 2, settings);
+  enhancer.TakeLimiterStats(&limited_frames, &min_gain);
+  EXPECT_EQ(limited_frames, 0);
+  EXPECT_FLOAT_EQ(min_gain, 1.f);
+
+  // A full scale sine after a -1 dB preamp, plus 6 dB of output gain: about
+  // 6 dB above the -1 dBFS ceiling, all the time.
+  settings.output_db = 6;
+  std::vector<float> loud = MakeStereoSine(1000, 1.0, kSampleRate);
+  RunEnhancer(&enhancer, &loud, 2, settings);
+  enhancer.TakeLimiterStats(&limited_frames, &min_gain);
+  EXPECT_GT(limited_frames, kSampleRate * 9 / 10);
+  EXPECT_NEAR(20 * std::log10(min_gain), -6.0, 0.3);
+
+  // Each call reports the time since the previous one.
+  enhancer.TakeLimiterStats(&limited_frames, &min_gain);
+  EXPECT_EQ(limited_frames, 0);
+  EXPECT_FLOAT_EQ(min_gain, 1.f);
+}
+
 TEST(AudioEnhancerTest, ReturnsToBitExactAfterBeingSwitchedOff) {
   AudioEnhancer enhancer(2, kSampleRate);
   AudioEnhancerSettings on = On();

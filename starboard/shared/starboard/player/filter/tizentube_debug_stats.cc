@@ -55,6 +55,8 @@ struct State {
   float peak_out = 0;
   int64_t processing_ns = 0;
   double audio_seconds = 0;
+  double limited_seconds = 0;
+  float limiter_min_gain = 1;
   int64_t buffers = 0;
   // Picture vs sound offset of the frames shown since the last ToJson().
   int64_t av_frames = 0;
@@ -375,6 +377,8 @@ void TizenTubeDebugStats::SetEnabled(bool enabled) {
     state.peak_in = state.peak_out = 0;
     state.processing_ns = 0;
     state.audio_seconds = 0;
+    state.limited_seconds = 0;
+    state.limiter_min_gain = 1;
     state.buffers = 0;
   }
   enabled_.store(enabled, std::memory_order_relaxed);
@@ -423,7 +427,9 @@ void TizenTubeDebugStats::ReportAudioProcessing(float peak_in,
                                                 float peak_out,
                                                 int64_t processing_ns,
                                                 int frames,
-                                                int sample_rate) {
+                                                int sample_rate,
+                                                int limited_frames,
+                                                float limiter_min_gain) {
   if (sample_rate <= 0 || frames <= 0) {
     return;
   }
@@ -433,6 +439,8 @@ void TizenTubeDebugStats::ReportAudioProcessing(float peak_in,
   state.peak_out = std::max(state.peak_out, peak_out);
   state.processing_ns += processing_ns;
   state.audio_seconds += static_cast<double>(frames) / sample_rate;
+  state.limited_seconds += static_cast<double>(limited_frames) / sample_rate;
+  state.limiter_min_gain = std::min(state.limiter_min_gain, limiter_min_gain);
   ++state.buffers;
 }
 
@@ -570,12 +578,24 @@ std::string TizenTubeDebugStats::ToJson(const std::string& effects_settings) {
                      2);
         AppendKey(&out, "dspUsPerBuffer", &audio_first);
         AppendNumber(&out, state.processing_ns / 1e3 / state.buffers, 0);
+        // Peak limiter: deepest gain reduction (dB, <= 0) and share of the
+        // audio it turned down (%).
+        AppendKey(&out, "limiterDb", &audio_first);
+        AppendNumber(&out, std::min(0.0, ToDbfs(state.limiter_min_gain)), 1);
+        AppendKey(&out, "limiterPct", &audio_first);
+        AppendNumber(&out,
+                     state.audio_seconds > 0
+                         ? 100.0 * state.limited_seconds / state.audio_seconds
+                         : 0,
+                     1);
       }
       out.append("}");
     }
     state.peak_in = state.peak_out = 0;
     state.processing_ns = 0;
     state.audio_seconds = 0;
+    state.limited_seconds = 0;
+    state.limiter_min_gain = 1;
     state.buffers = 0;
 
     // Video.

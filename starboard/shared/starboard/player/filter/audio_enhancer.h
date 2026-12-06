@@ -130,6 +130,12 @@ class AudioEnhancer {
   float compressor_gain_db() const;
   float agc_gain_db() const;
 
+  // What the peak limiter did since the previous call: how many frames it
+  // turned down, and its lowest gain (linear, 1 when it never acted). Lets the
+  // debug overlay tell a limiter that catches a stray peak from one that
+  // works all the time.
+  void TakeLimiterStats(int* limited_frames, float* min_gain);
+
  private:
   struct Biquad {
     float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
@@ -215,6 +221,8 @@ class AudioEnhancer {
   float agc_mean_square_ = 0;
   float agc_gain_db_ = 0;
   float limiter_gain_ = 1;
+  int limited_frames_ = 0;
+  float limiter_min_gain_ = 1;
 
   bool filters_built_ = false;
   AudioEnhancerSettings filter_settings_;

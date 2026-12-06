@@ -10,8 +10,8 @@ declare_args() {
   # release tag (without the leading "v") with version_name, so release builds
   # set these from the tag (see .github/workflows/tizentube_apk.yaml).
   # version_code must grow with every release for Android to accept the update.
-  tizentube_version_name = "2.0.7"
-  tizentube_version_code = "20007"
+  tizentube_version_name = "2.0.8"
+  tizentube_version_code = "20008"
 }
 
 java_cpp_template("cobalt_build_info_srcjar") {

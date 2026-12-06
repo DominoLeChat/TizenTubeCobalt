@@ -57,11 +57,15 @@ class TizenTubeDebugStats {
   // One buffer of PCM audio went through the audio effects: its peak level
   // before and after them (linear, 1.0 = 0 dBFS), how long the processing
   // took, and how much audio it was. Only call when IsEnabled().
+  // |limited_frames| of them were turned down by the peak limiter, down to
+  // |limiter_min_gain| (linear) at most.
   static void ReportAudioProcessing(float peak_in,
                                     float peak_out,
                                     int64_t processing_ns,
                                     int frames,
-                                    int sample_rate);
+                                    int sample_rate,
+                                    int limited_frames = 0,
+                                    float limiter_min_gain = 1.f);
 
   // A video frame was handed to the display at |actual_release_ns|, while
   // the audio clock wanted it at |ideal_release_ns| (system nanoseconds).
