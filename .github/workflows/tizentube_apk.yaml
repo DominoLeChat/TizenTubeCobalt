@@ -3,9 +3,14 @@
 #
 # - Pull requests to main: builds both APKs and attaches them to the run as
 #   artifacts ("apk-android-arm", "apk-android-arm64") for testing.
+# - Push to main: if the version in cobalt/android/BUILD.gn
+#   (tizentube_version_name) has no tag vX.Y.Z yet, builds both APKs and
+#   publishes release vX.Y.Z (the release creates the tag). Merging a version
+#   bump is all a release needs. Other pushes to main build nothing.
 # - Tag push (v*): builds both APKs and publishes a GitHub release.
 # - Manual run (Actions > TizenTube APK > Run workflow): choose the build type
-#   and platforms; set "release_tag" to publish a pre-release.
+#   and platforms; set "release_tag" to publish a release (a pre-release
+#   unless "prerelease" is unticked).
 #
 # After a first full build (long: the full Chromium/Cobalt tree is compiled on
 # 4 cores), each build saves its out/ directory as an artifact and the next
@@ -19,6 +24,8 @@ name: TizenTube APK
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   pull_request:
@@ -41,6 +48,10 @@ on:
         description: Publish a pre-release with this tag (leave empty to only keep artifacts)
         type: string
         default: ''
+      prerelease:
+        description: Mark the release as a pre-release
+        type: boolean
+        default: true
 
 # A newer push waits for the running build instead of cancelling it: the
 # running build will save a cache that makes the next one incremental.
@@ -76,6 +87,7 @@ jobs:
           IN_BUILD_TYPE: ${{ inputs.build_type }}
           IN_PLATFORMS: ${{ inputs.platforms }}
           IN_RELEASE_TAG: ${{ inputs.release_tag }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           sha="${SHA}"
           build_type="qa"
@@ -83,7 +95,27 @@ jobs:
           release_tag=""
           case "${EVENT}" in
             pull_request) sha="${PR_SHA}" ;;
-            push) [[ "${REF_TYPE}" == "tag" ]] && release_tag="${REF_NAME}" ;;
+            push)
+              if [[ "${REF_TYPE}" == "tag" ]]; then
+                release_tag="${REF_NAME}"
+              else
+                # Push to main: release the version in BUILD.gn if it has no
+                # tag yet, otherwise build nothing.
+                platforms="none"
+                gn=$(gh api "repos/${GITHUB_REPOSITORY}/contents/cobalt/android/BUILD.gn?ref=${SHA}" \
+                       -H "Accept: application/vnd.github.raw")
+                version=$(sed -n 's/^ *tizentube_version_name *= *"\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' <<<"${gn}" | head -n1)
+                if [[ -z "${version}" ]]; then
+                  echo "::warning::No tizentube_version_name X.Y.Z in cobalt/android/BUILD.gn: nothing to release."
+                elif gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v${version}" >/dev/null 2>&1; then
+                  echo "Tag v${version} already exists: nothing to release."
+                else
+                  echo "New version ${version}: building and publishing release v${version}."
+                  release_tag="v${version}"
+                  platforms="both"
+                fi
+              fi
+              ;;
             workflow_dispatch)
               build_type="${IN_BUILD_TYPE:-qa}"
               platforms="${IN_PLATFORMS:-both}"
@@ -183,6 +215,7 @@ jobs:
           TAG: ${{ needs.setup.outputs.release_tag }}
           SHA: ${{ needs.setup.outputs.sha }}
           EVENT: ${{ github.event_name }}
+          PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease }}
         run: |
           set -euo pipefail
           # The in-app updater picks the asset whose name ends with "-arm.apk"
@@ -196,7 +229,7 @@ jobs:
           else
             flags+=(--generate-notes)
           fi
-          if [[ "${EVENT}" == "workflow_dispatch" ]]; then
+          if [[ "${PRERELEASE}" == "true" ]]; then
             flags+=(--prerelease)
           fi
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
