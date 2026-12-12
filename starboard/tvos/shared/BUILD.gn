@@ -140,6 +140,8 @@ static_library("starboard_platform") {
     "media/url_player_output_mode_supported.mm",
     "media/url_player_set_drm_system.mm",
     "media/vp9_av_sample_buffer_helper.h",
+    "media/vp9_hw_av_video_sample_buffer_builder.h",
+    "media/vp9_hw_av_video_sample_buffer_builder.mm",
     "media/vp9_sw_av_video_sample_buffer_builder.h",
     "media/vp9_sw_av_video_sample_buffer_builder.mm",
     "media_can_play_mime_and_key_system.mm",

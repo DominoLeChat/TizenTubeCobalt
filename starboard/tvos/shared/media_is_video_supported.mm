@@ -122,8 +122,28 @@ bool MediaIsVideoSupported(SbMediaVideoCodec video_codec,
         return false;
       }
 #else
-      SB_LOG(INFO) << "Non-internal build, accepting all VP9";
-      return true;
+      // TizenTube: hardware VP9 (see Vp9HwAVVideoSampleBufferBuilder) up to
+      // 4K60, HDR10 included. Without it, the software decoder gets the
+      // limits Google uses for it, and no HDR.
+      if (PlaybackCapabilities::IsHwVp9Supported()) {
+        return frame_height <= 2160 && frame_width <= 3840;
+      }
+      if (is_hdr) {
+        return false;
+      }
+      if (PlaybackCapabilities::IsAppleTV4K()) {
+        if (frame_height <= 1080 && frame_width <= 1920) {
+          return true;
+        }
+        if (frame_height <= 1440 && frame_width <= 2560) {
+          return fps <= 30;
+        }
+        return frame_height <= 2160 && frame_width <= 3840 && fps <= 30;
+      }
+      if (frame_height <= 1080 && frame_width <= 1920 && fps <= 30) {
+        return true;
+      }
+      return frame_height <= 720 && frame_width <= 1280;
 #endif  // defined(COBALT_INTERNAL_BUILD)
     }
 

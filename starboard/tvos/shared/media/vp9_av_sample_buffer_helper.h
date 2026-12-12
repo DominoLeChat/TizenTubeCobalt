@@ -18,6 +18,7 @@
 #import <AVFoundation/AVFoundation.h>
 
 #import "starboard/media.h"
+#include "starboard/shared/starboard/media/media_util.h"
 
 namespace starboard {
 
@@ -73,6 +74,16 @@ struct MasteringDisplayColorVolumeSEI {
 };
 static_assert(sizeof(MasteringDisplayColorVolumeSEI) == 24,
               "Mastering meta data must be 24 bytes");
+
+// Returns the CVImageBuffer attachments (color primaries, transfer function,
+// matrix, content light level and mastering display metadata) for HDR VP9
+// frames. The caller owns the returned dictionary. Defined in
+// vp9_sw_av_video_sample_buffer_builder.mm.
+CFDictionaryRef CreateVp9HdrPixelBufferAttachments(
+    const SbMediaColorMetadata& color_metadata);
+
+// Returns true if |video_stream_info| describes HDR VP9 (profile 2 or BT.2020).
+bool IsVp9HdrVideo(const VideoStreamInfo& video_stream_info);
 
 }  // namespace starboard
 

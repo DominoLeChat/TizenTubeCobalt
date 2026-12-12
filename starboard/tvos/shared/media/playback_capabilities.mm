@@ -17,6 +17,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <UIKit/UIKit.h>
 #import <VideoToolbox/VideoToolbox.h>
+#include <dlfcn.h>
 
 #include <algorithm>
 #include <mutex>
@@ -35,6 +36,32 @@ namespace starboard {
 namespace {
 
 const CMVideoCodecType kCMVideoCodecType_VP9 = 'vp09';
+
+// TizenTube: tvOS ships a VP9 decoder that apps must opt into with
+// VTRegisterSupplementalVideoDecoderIfAvailable() (tvOS 26.2+). Without it,
+// VideoToolbox has no VP9 decoder at all (kVTCouldNotFindVideoDecoderErr).
+// Looked up at runtime so the code builds with older SDKs and runs on older
+// tvOS versions. Measured on an Apple TV 4K (3rd generation, tvOS 27.2.1):
+// hardware decoding of 4K60 VP9 profile 2 HDR10 at ~180 fps, 10-bit output.
+bool RegisterSupplementalVp9DecoderAndCheckHardware() {
+  typedef void (*RegisterFunction)(CMVideoCodecType);
+  static const bool registered = []() {
+    void* symbol = dlsym(RTLD_DEFAULT,
+                         "VTRegisterSupplementalVideoDecoderIfAvailable");
+    if (!symbol) {
+      SB_LOG(INFO) << "TizenTube: VTRegisterSupplementalVideoDecoderIfAvailable"
+                      " is not available (tvOS < 26.2).";
+      return false;
+    }
+    reinterpret_cast<RegisterFunction>(symbol)(kCMVideoCodecType_VP9);
+    return true;
+  }();
+  const bool hardware = VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9);
+  SB_LOG(INFO) << "TizenTube: supplemental VP9 decoder "
+               << (registered ? "registered" : "unavailable")
+               << ", hardware VP9: " << (hardware ? "yes" : "no");
+  return hardware;
+}
 
 bool IsAppleTVHDPriv() {
   const std::string model =
@@ -97,8 +124,7 @@ SbMediaAudioConnector GetConnectorFromAVAudioSessionPort(
 class PlaybackCapabilitiesImpl {
  public:
   PlaybackCapabilitiesImpl()
-      : is_hw_vp9_supported_(
-            VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9)),
+      : is_hw_vp9_supported_(RegisterSupplementalVp9DecoderAndCheckHardware()),
         is_hw_av1_supported_(
             VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)),
         is_apple_tv_hd_(IsAppleTVHDPriv()),

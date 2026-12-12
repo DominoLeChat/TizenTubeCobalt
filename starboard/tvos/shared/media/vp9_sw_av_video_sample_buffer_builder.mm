@@ -548,23 +548,32 @@ int GetVpxVideoDecoderThreadCount(int width) {
 
 }  // namespace
 
+// Shared with Vp9HwAVVideoSampleBufferBuilder (TizenTube).
+CFDictionaryRef CreateVp9HdrPixelBufferAttachments(
+    const SbMediaColorMetadata& color_metadata) {
+  CFMutableDictionaryRef attachments =
+      CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+                                &kCFTypeDictionaryValueCallBacks);
+  SetTransferCharacteristics(attachments, color_metadata);
+  SetMatrixCoefficients(attachments, color_metadata);
+  SetPrimaries(attachments, color_metadata);
+  SetContentLightLevelInfo(attachments, color_metadata);
+  SetMasteringMetadata(attachments, color_metadata);
+  return attachments;
+}
+
+bool IsVp9HdrVideo(const VideoStreamInfo& video_stream_info) {
+  return IsHdrVideo(video_stream_info);
+}
+
 Vp9SwAVVideoSampleBufferBuilder::Vp9SwAVVideoSampleBufferBuilder(
     const VideoStreamInfo& video_stream_info)
     : is_hdr_(IsHdrVideo(video_stream_info)),
       preroll_frame_count_(kDefaultPrerollFrameCount),
       max_number_of_cached_buffers_(kInitialMaxNumberOfCachedFrames) {
   if (is_hdr_) {
-    const SbMediaColorMetadata& color_metadata =
-        video_stream_info.color_metadata;
-    CFMutableDictionaryRef attachments =
-        CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
-                                  &kCFTypeDictionaryValueCallBacks);
-    SetTransferCharacteristics(attachments, color_metadata);
-    SetMatrixCoefficients(attachments, color_metadata);
-    SetPrimaries(attachments, color_metadata);
-    SetContentLightLevelInfo(attachments, color_metadata);
-    SetMasteringMetadata(attachments, color_metadata);
-    pixel_buffer_attachments_ = attachments;
+    pixel_buffer_attachments_ =
+        CreateVp9HdrPixelBufferAttachments(video_stream_info.color_metadata);
   }
 }
 

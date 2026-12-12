@@ -1,0 +1,134 @@
+name: TizenTube tvOS build stage
+description: >
+  Runs one stage of the resumable TizenTube Cobalt tvOS build on a
+  GitHub-hosted macOS runner (see .github/tizentube/tvos_build.sh).
+
+inputs:
+  platform:
+    description: Cobalt platform (tvos-arm64-device).
+    required: true
+  build_type:
+    description: Cobalt build type (devel, qa or gold).
+    required: true
+  ref_sha:
+    description: Commit to build.
+    required: true
+  stage:
+    description: Stage number, starting at 1.
+    required: true
+  previous_stage:
+    description: Number of the previous stage (empty for the first stage).
+    required: false
+    default: ''
+  last_stage:
+    description: "'true' if no stage follows this one."
+    required: true
+  job_budget_minutes:
+    description: Minutes this job may run (must stay under timeout-minutes).
+    required: false
+    default: '350'
+
+outputs:
+  done:
+    description: "'true' once the app is built."
+    value: ${{ steps.build.outputs.done }}
+
+runs:
+  using: composite
+  steps:
+    - name: Record start time
+      shell: bash
+      run: |
+        echo "TT_JOB_START=$(date +%s)" >> "${GITHUB_ENV}"
+        echo "TT_ROOT=${HOME}/tt" >> "${GITHUB_ENV}"
+
+    - name: Free disk space
+      shell: bash
+      run: bash "${GITHUB_WORKSPACE}/.github/tizentube/tvos_free_disk.sh"
+
+    - name: Install host tools
+      shell: bash
+      run: |
+        brew install coreutils zstd >/dev/null || true
+        xcodebuild -version
+        command -v gtimeout zstd
+
+    - name: Sync sources
+      shell: bash
+      env:
+        TT_SHA: ${{ inputs.ref_sha }}
+        TT_REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
+        TT_TARGET_OS: ios
+      run: bash "${GITHUB_WORKSPACE}/.github/tizentube/sync.sh"
+
+    - name: Find a cached build
+      id: cache
+      if: inputs.previous_stage == ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TT_PLATFORM: ${{ inputs.platform }}
+        TT_BUILD_TYPE: ${{ inputs.build_type }}
+        TT_SHA: ${{ inputs.ref_sha }}
+      run: bash "${GITHUB_WORKSPACE}/.github/tizentube/find_cache.sh"
+
+    - name: Download cached build
+      if: steps.cache.outputs.name != ''
+      uses: actions/download-artifact@v4
+      with:
+        name: ${{ steps.cache.outputs.name }}
+        run-id: ${{ steps.cache.outputs.run_id }}
+        github-token: ${{ github.token }}
+        path: ${{ env.TT_ROOT }}/prev
+
+    - name: Download previous stage
+      if: inputs.previous_stage != ''
+      uses: actions/download-artifact@v4
+      with:
+        name: tt-out-${{ inputs.platform }}-${{ inputs.previous_stage }}
+        path: ${{ env.TT_ROOT }}/prev
+
+    - name: Build
+      id: build
+      shell: bash
+      env:
+        TT_PLATFORM: ${{ inputs.platform }}
+        TT_BUILD_TYPE: ${{ inputs.build_type }}
+        TT_STAGE: ${{ inputs.stage }}
+        TT_LAST_STAGE: ${{ inputs.last_stage }}
+        TT_JOB_BUDGET_MIN: ${{ inputs.job_budget_minutes }}
+        TT_SAVE_CACHE: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+      run: bash "${GITHUB_WORKSPACE}/.github/tizentube/tvos_build.sh"
+
+    - name: Upload out/ for the next stage
+      if: steps.build.outputs.done == 'false'
+      uses: actions/upload-artifact@v4
+      with:
+        name: tt-out-${{ inputs.platform }}-${{ inputs.stage }}
+        path: ${{ env.TT_ROOT }}/next/out.tar.zst
+        compression-level: 0
+        retention-days: 2
+        overwrite: true
+        if-no-files-found: error
+
+    - name: Upload app
+      if: steps.build.outputs.done == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: tizentube-tvos-unsigned
+        path: ${{ env.TT_ROOT }}/dist/*.zip
+        compression-level: 0
+        retention-days: 30
+        overwrite: true
+        if-no-files-found: error
+
+    - name: Save build cache for future runs
+      if: steps.build.outputs.done == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: tt-cache-${{ inputs.platform }}-${{ inputs.build_type }}-${{ inputs.ref_sha }}
+        path: ${{ env.TT_ROOT }}/cache/out.tar.zst
+        compression-level: 0
+        retention-days: 30
+        overwrite: true
+        if-no-files-found: ignore
