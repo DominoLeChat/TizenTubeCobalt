@@ -907,8 +907,11 @@ bool ContentSecurityPolicy::AllowFromSource(
   // TizenTube: hosts the userscript needs to reach regardless of the page's
   // CSP. Only secure (https) URLs are allowed through, and the list is a
   // constant array instead of a Vector rebuilt on every resource load.
+  // fastly/gcore.jsdelivr.net and unpkg.com are the userscript's fallback
+  // sources when cdn.jsdelivr.net is down (see Document::ImplicitClose()).
   static constexpr std::string_view kTizenTubeCspAllowList[] = {
-      "cdn.jsdelivr.net", "api.github.com", "sponsor.ajay.app",
+      "cdn.jsdelivr.net", "fastly.jsdelivr.net", "gcore.jsdelivr.net",
+      "unpkg.com", "api.github.com", "sponsor.ajay.app",
       "dearrow-thumb.ajay.app", "tizentube.app"};
   if (url.ProtocolIs("https")) {
     const std::string host = url.Host().Utf8();
