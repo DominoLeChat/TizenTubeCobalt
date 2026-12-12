@@ -183,6 +183,7 @@
 #include "third_party/blink/renderer/core/dom/static_node_list.h"
 #include "third_party/blink/renderer/core/dom/text_diff_range.h"
 #include "third_party/blink/renderer/core/dom/tizentube_audio_settings_script.h"
+#include "third_party/blink/renderer/core/dom/tizentube_bundled_userscript.h"
 #include "third_party/blink/renderer/core/dom/tizentube_debug_overlay_script.h"
 #include "third_party/blink/renderer/core/dom/transform_source.h"
 #include "third_party/blink/renderer/core/dom/tree_walker.h"
@@ -4010,6 +4011,44 @@ void Document::close() {
   CheckCompleted();
 }
 
+namespace {
+
+// Event that the userscript loader (see Document::ImplicitClose()) dispatches
+// on the window when no download source worked.
+constexpr char kTizenTubeRunBundledUserScriptEvent[] =
+    "tizentube-run-bundled-userscript";
+
+// Runs the copy of the TizenTube userscript built into the app. It runs in
+// the main world from native code, like the other TizenTube helper scripts,
+// so YouTube's CSP does not apply, and it is only compiled when it is needed
+// instead of at every start.
+class TizenTubeBundledUserScriptListener final : public NativeEventListener {
+ public:
+  void Invoke(ExecutionContext* context, Event*) override {
+    if (ran_) {
+      return;
+    }
+    auto* window = DynamicTo<LocalDOMWindow>(context);
+    if (!window || !window->GetFrame()) {
+      return;
+    }
+    ran_ = true;
+    std::string source = std::string(
+        "window.__tizentubeUserScriptSource = 'bundled ") +
+        kTizenTubeBundledUserScriptVersion + "';\n";
+    for (const char* part : kTizenTubeBundledUserScriptParts) {
+      source += part;
+    }
+    ClassicScript::CreateUnspecifiedScript(String::FromUTF8(source))
+        ->RunScript(window);
+  }
+
+ private:
+  bool ran_ = false;
+};
+
+}  // namespace
+
 void Document::ImplicitClose() {
   DCHECK(!InStyleRecalc());
 
@@ -4114,49 +4153,105 @@ void Document::ImplicitClose() {
             ->RunScript(window);
       }
 
-      auto* script = CreateRawElement(html_names::kScriptTag);
-
       // Cache-busting token that changes every 6 hours instead of at every
       // page load. With a new URL at every load the userscript was
       // downloaded again at each start and V8 could never reuse its code
       // cache (keyed by URL), so it was parsed and compiled from scratch on
       // the main thread every time, which is slow on weak CPUs. A new
-      // TizenTube release served by jsDelivr now reaches the device at most
-      // 6 hours later than before.
+      // TizenTube release now reaches the device at most 6 hours later than
+      // before.
       constexpr int64_t kUserScriptRefreshPeriodMs = 6 * 60 * 60 * 1000;
       int64_t epoch_ms = static_cast<int64_t>(
           base::Time::Now().InMillisecondsFSinceUnixEpochIgnoringNull());
-      std::string url =
-        std::string("https://cdn.jsdelivr.net/npm/@foxreis/tizentube/dist/userScript.js?v=")
-        + std::to_string(epoch_ms / kUserScriptRefreshPeriodMs);
+      std::string token = std::to_string(epoch_ms / kUserScriptRefreshPeriodMs);
 
-      script->setAttribute(html_names::kSrcAttr, AtomicString(url.c_str()));
-
-      script->setAttribute(html_names::kIdAttr,
-                           AtomicString("tizentube-userscript"));
-      script_container->appendChild(script);
-
-      // Show the error dialog when the userscript cannot be loaded. This
-      // used to be a separate HEAD request to jsDelivr at every page load,
-      // which competed with the app's own startup requests; the script's
-      // error event fires on the same failures (network error, DNS failure,
-      // HTTP error status) without an extra request. Run in the main world,
-      // like the updater patch above, because YouTube's CSP blocks inline
-      // scripts. It runs synchronously, before the userscript request can
-      // complete.
+      // Loads the userscript from the first source that works:
+      // cdn.jsdelivr.net, then jsDelivr's other CDNs (Fastly and G-Core, which
+      // keep working when one of them is down or blocked), then unpkg, which
+      // serves the same npm package from other servers. When none of them can
+      // be reached (outage, DNS filter, no Internet yet), it runs the copy of
+      // the userscript built into the app (tizentube_bundled_userscript.h),
+      // so TizenTube keeps working instead of showing an error. A source is
+      // only abandoned on an error event (network or DNS failure, HTTP error,
+      // blocked request): moving on after a timeout could run the userscript
+      // twice if the slow source answered later.
+      //
+      // It runs in the main world, like the updater patch above, because
+      // YouTube's CSP blocks inline scripts. The <script> elements it adds
+      // use the same id as before, and the hosts are allowed through the
+      // page's CSP in content_security_policy.cc.
       if (window) {
-        static constexpr char kUserScriptErrorListener[] = R"((function() {
-  const errMsg = 'JSDelivr is not reachable, TizenTube userscript will not be loaded. This can happen due to network issues (such as your DNS server not resolving cdn.jsdelivr.net) or if your ISP is blocking access to JSDelivr.';
-  const userScript = document.getElementById('tizentube-userscript');
-  if (userScript) {
-    userScript.addEventListener('error', function() {
-      console.error('TizenTube userscript could not be loaded from JSDelivr.');
-      h5vcc.tizentube.ShowAlertDialog('Error', errMsg);
-    });
+        window->addEventListener(
+            AtomicString(kTizenTubeRunBundledUserScriptEvent),
+            MakeGarbageCollected<TizenTubeBundledUserScriptListener>());
+        std::string loader = std::string(R"((function() {
+  const token = ')") + token + R"(';
+  const runBundledEvent = ')" + kTizenTubeRunBundledUserScriptEvent + R"(';
+  const path = '/npm/@foxreis/tizentube/dist/userScript.js?v=' + token;
+  const sources = [
+    'https://cdn.jsdelivr.net' + path,
+    'https://fastly.jsdelivr.net' + path,
+    'https://gcore.jsdelivr.net' + path,
+    'https://unpkg.com/@foxreis/tizentube/dist/userScript.js?v=' + token
+  ];
+  const errMsg = 'The TizenTube userscript could not be downloaded (jsDelivr and unpkg are not reachable) and the copy built into the app could not be started. This can happen due to network issues (such as your DNS server not resolving cdn.jsdelivr.net) or if your ISP is blocking access to JSDelivr.';
+  let policy = null;
+  try {
+    if (window.trustedTypes && window.trustedTypes.createPolicy) {
+      policy = window.trustedTypes.createPolicy('tizentube-userscript-loader', {
+        createScriptURL: function(url) {
+          return sources.indexOf(url) === -1 ? '' : url;
+        }
+      });
+    }
+  } catch (e) {
+    policy = null;
   }
+  const runBundled = function() {
+    console.warn('TizenTube: no download source worked, running the userscript built into the app.');
+    try {
+      window.dispatchEvent(new Event(runBundledEvent));
+    } catch (e) {
+      console.error('TizenTube: the built-in userscript failed.', e);
+    }
+    if (!window.__tizentubeUserScriptSource) {
+      try {
+        h5vcc.tizentube.ShowAlertDialog('Error', errMsg);
+      } catch (e) {}
+    }
+  };
+  const tryFrom = function(index) {
+    if (index >= sources.length) {
+      runBundled();
+      return;
+    }
+    const url = sources[index];
+    const script = document.createElement('script');
+    script.id = 'tizentube-userscript';
+    let done = false;
+    const next = function() {
+      if (done) return;
+      done = true;
+      console.warn('TizenTube userscript could not be loaded from ' + url);
+      if (script.parentNode) script.parentNode.removeChild(script);
+      tryFrom(index + 1);
+    };
+    script.addEventListener('error', next);
+    script.addEventListener('load', function() {
+      if (done) return;
+      done = true;
+      window.__tizentubeUserScriptSource = url;
+    });
+    try {
+      script.src = policy ? policy.createScriptURL(url) : url;
+      (document.head || document.documentElement).appendChild(script);
+    } catch (e) {
+      next();
+    }
+  };
+  tryFrom(0);
 })();)";
-        ClassicScript::CreateUnspecifiedScript(
-            String::FromUTF8(kUserScriptErrorListener))
+        ClassicScript::CreateUnspecifiedScript(String::FromUTF8(loader))
             ->RunScript(window);
       }
     }
