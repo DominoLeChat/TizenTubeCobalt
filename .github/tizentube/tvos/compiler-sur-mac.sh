@@ -61,8 +61,8 @@ if [ ! -f .gclient ]; then
   echo "target_os = ['ios']" >> .gclient
 fi
 if [ "$(cat .synced_sha 2>/dev/null || true)" != "$SHA" ]; then
-  caffeinate -i gclient sync --shallow --no-history --nohooks --force --revision "src@$SHA"
-  caffeinate -i gclient runhooks
+  caffeinate -ims gclient sync --shallow --no-history --nohooks --force --revision "src@$SHA"
+  caffeinate -ims gclient runhooks
   echo "$SHA" > .synced_sha
 else
   echo "Sources déjà à jour."
@@ -92,7 +92,7 @@ fi
 etape "5/5 Compilation (plusieurs heures la première fois ; Ctrl+C puis relance = reprise)"
 LOG="$ROOT/compilation.log"
 set +e
-caffeinate -i "$SRC/third_party/ninja/ninja" -C "$SRC/$OUT_REL" -j "$JOBS" cobalt 2>&1 | tee "$LOG"
+caffeinate -ims "$SRC/third_party/ninja/ninja" -C "$SRC/$OUT_REL" -j "$JOBS" cobalt 2>&1 | tee "$LOG"
 rc=${PIPESTATUS[0]}
 set -e
 if [ "$rc" -ne 0 ]; then
