@@ -20,5 +20,12 @@ blink_modules_sources("h5vcc_tizen_tube") {
     "h_5_vcc_tizen_tube.h",
   ]
 
-  deps = [ "//cobalt/browser/h5vcc_tizentube/public/mojom:mojom_blink", "//starboard/android/shared:starboard_platform" ]
+  deps = [ "//cobalt/browser/h5vcc_tizentube/public/mojom:mojom_blink" ]
+  if (is_android) {
+    deps += [ "//starboard/android/shared:starboard_platform" ]
+  } else {
+    # Audio enhancer and debug stats, shared by every Starboard platform that
+    # uses the filter based player (tvOS included).
+    deps += [ "//starboard/shared/starboard/player/filter:filter_based_player_sources" ]
+  }
 }
