@@ -198,7 +198,7 @@ $ENTITLEMENTS_YML
         DEVELOPMENT_TEAM: $TEAM
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: TizenTube
+        INFOPLIST_KEY_CFBundleDisplayName: TizenTube Cobalt
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         ENABLE_DEBUG_DYLIB: NO
         ENABLE_PREVIEWS: NO
