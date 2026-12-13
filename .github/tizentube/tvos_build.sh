@@ -103,6 +103,12 @@ if (( rc == 0 )); then
   echo "Built ${app}"
   (cd "$(dirname "${app}")" && ditto -c -k --keepParent "$(basename "${app}")" \
     "${DIST}/TizenTube-tvOS-unsigned.zip")
+  # Unsigned .ipa for sideloading tools (ATVLoadly, Sideloadly...), which
+  # re-sign it with the user's own Apple account.
+  rm -rf "${DIST}/ipa" && mkdir -p "${DIST}/ipa/Payload"
+  ditto "${app}" "${DIST}/ipa/Payload/$(basename "${app}")"
+  (cd "${DIST}/ipa" && zip -qry -X "${DIST}/TizenTube-Cobalt-tvOS.ipa" Payload)
+  rm -rf "${DIST}/ipa"
   ls -la "${DIST}"
   if [[ "${TT_SAVE_CACHE:-false}" == "true" ]]; then
     echo "Packing out/ as a cache for future builds"

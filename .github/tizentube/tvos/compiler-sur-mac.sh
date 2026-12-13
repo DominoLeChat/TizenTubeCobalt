@@ -115,4 +115,12 @@ APP="$(find "$SRC/$OUT_REL" -maxdepth 1 -name '*.app' -type d | head -1)"
 mkdir -p "$HERE/tizentube-tvos"
 rm -rf "$HERE/tizentube-tvos/cobalt.app"
 ditto "$APP" "$HERE/tizentube-tvos/cobalt.app"
+# IPA non signé pour ATVLoadly / Sideloadly (qui le signent avec ton compte).
+IPA_TMP="$(mktemp -d)"
+mkdir -p "$IPA_TMP/Payload"
+ditto "$APP" "$IPA_TMP/Payload/$(basename "$APP")"
+rm -f "$HERE/TizenTube-Cobalt-tvOS.ipa"
+(cd "$IPA_TMP" && zip -qry -X "$HERE/TizenTube-Cobalt-tvOS.ipa" Payload)
+rm -rf "$IPA_TMP"
+echo "IPA : $HERE/TizenTube-Cobalt-tvOS.ipa"
 printf "\n\033[1;32mTizenTube est compilé. Lance maintenant : bash installer-apple-tv.sh\033[0m\n"
