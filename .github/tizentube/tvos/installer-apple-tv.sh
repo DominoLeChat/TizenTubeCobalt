@@ -175,6 +175,18 @@ if [ "${TT_AVEC_EVA:-0}" = "1" ]; then
         com.apple.developer.kernel.extended-virtual-addressing: true
         com.apple.developer.kernel.increased-memory-limit: true"
 fi
+# Options de lancement pour les essais (appliquées seulement quand Xcode lance
+# l'app), ex. : TT_ARGS="--disable-quic" bash installer-apple-tv.sh
+SCHEME_YML="    scheme: {}"
+if [ -n "${TT_ARGS:-}" ]; then
+  SCHEME_YML="    scheme:
+      commandLineArguments:"
+  for arg in $TT_ARGS; do
+    SCHEME_YML="$SCHEME_YML
+        \"$arg\": true"
+  done
+  echo "Options de lancement : $TT_ARGS"
+fi
 cat > project.yml <<YML
 name: TizenTubeTV
 options:
@@ -184,7 +196,7 @@ targets:
     type: application
     platform: tvOS
     deploymentTarget: "17.0"
-    scheme: {}
+$SCHEME_YML
     sources: [Sources]
 $ENTITLEMENTS_YML
     postBuildScripts:
