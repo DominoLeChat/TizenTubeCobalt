@@ -28,7 +28,7 @@ build_telemetry opt-out || true
 
 if [[ ! -f .gclient ]]; then
   gclient config --name=src "${TT_REPO_URL}"
-  echo "target_os = ['android']" >> .gclient
+  echo "target_os = ['${TT_TARGET_OS:-android}']" >> .gclient
 fi
 cat .gclient
 

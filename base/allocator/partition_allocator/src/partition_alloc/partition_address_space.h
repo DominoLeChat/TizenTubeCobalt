@@ -386,9 +386,11 @@ class PA_COMPONENT_EXPORT(PARTITION_ALLOC) PartitionAddressSpace {
  private:
 #if PA_CONFIG(DYNAMICALLY_SELECT_POOL_SIZE)
   static bool IsIOSTestProcess();
+  // Chosen once per process (see the .cc file), then constant.
+  static size_t SelectedCorePoolSize();
 
   PA_ALWAYS_INLINE static size_t CorePoolSize() {
-    return IsIOSTestProcess() ? kCorePoolSizeForIOSTestProcess : kCorePoolSize;
+    return SelectedCorePoolSize();
   }
 #else
   // The pool sizes should be as large as maximum whenever possible.

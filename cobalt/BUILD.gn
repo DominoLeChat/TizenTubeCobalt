@@ -35,8 +35,10 @@ declare_args() {
   build_updater_sandbox = false
 
   if (is_ios && target_platform == "tvos") {
-    # tvOS: Default app bundle identifier.
-    cobalt_bundle_identifier = "dev.cobalt.tvos"
+    # tvOS: Default app bundle identifier. TizenTube uses its own so that it
+    # never claims to be another app; override it to sign with your own
+    # Apple developer team (free accounts need a unique identifier).
+    cobalt_bundle_identifier = "io.github.dominolechat.tizentube"
 
     # tvOS: Default Info.plist path for the bundle.
     cobalt_info_plist = "//cobalt/shell/app/tvos-Info.plist"

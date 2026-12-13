@@ -1,0 +1,331 @@
+# Builds TizenTube for Apple TV (tvOS, unsigned) on GitHub-hosted macOS
+# runners. The build is split into chained stages of ~6 hours (the per-job
+# limit); each stage resumes from the previous one's out/ directory, and a
+# finished build is cached so the next one only recompiles what changed.
+#
+# The result (artifact "tizentube-tvos-unsigned") must be signed and installed
+# from a Mac with .github/tizentube/tvos/installer-apple-tv.sh: a free Apple
+# account cannot sign anywhere else.
+name: TizenTube tvOS
+
+on:
+  # On main, a finished build adds TizenTube-Cobalt-tvOS.ipa to the release of
+  # the version in cobalt/android/BUILD.gn when that release was made from this
+  # commit (see the "publish" job).
+  push:
+    branches:
+      - main
+    paths:
+      - 'starboard/tvos/**'
+      - 'cobalt/BUILD.gn'
+      - 'cobalt/android/BUILD.gn'
+      - 'cobalt/app/**'
+      - 'cobalt/shell/app/**'
+      - 'cobalt/browser/tvos/**'
+      - 'base/allocator/partition_allocator/**'
+      - 'third_party/blink/renderer/core/dom/document.cc'
+      - '.github/workflows/tizentube_tvos.yaml'
+      - '.github/actions/tizentube_tvos_build_stage/**'
+      - '.github/tizentube/tvos*'
+      - '.github/tizentube/sync.sh'
+  pull_request:
+    branches:
+      - main
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - 'starboard/tvos/**'
+      - 'cobalt/BUILD.gn'
+      - 'cobalt/shell/app/tvos*'
+      - 'cobalt/browser/tvos/**'
+      - 'third_party/blink/renderer/core/dom/document.cc'
+      - '.github/workflows/tizentube_tvos.yaml'
+      - '.github/actions/tizentube_tvos_build_stage/**'
+      - '.github/tizentube/tvos*'
+      - '.github/tizentube/sync.sh'
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: Cobalt build type
+        type: choice
+        options: [qa, devel, gold]
+        default: qa
+
+concurrency:
+  group: tizentube-tvos-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  TT_PLATFORM: tvos-arm64-device
+
+jobs:
+  stage1:
+    name: tvOS (stage 1)
+    runs-on: macos-15
+    timeout-minutes: 358
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - name: Checkout CI scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: .github
+      - name: Build stage 1
+        id: stage
+        uses: ./.github/actions/tizentube_tvos_build_stage
+        with:
+          platform: tvos-arm64-device
+          build_type: ${{ inputs.build_type || 'qa' }}
+          ref_sha: ${{ github.event.pull_request.head.sha || github.sha }}
+          stage: '1'
+          previous_stage: ''
+          last_stage: 'false'
+
+  stage2:
+    name: tvOS (stage 2)
+    needs: stage1
+    if: needs.stage1.outputs.done == 'false'
+    runs-on: macos-15
+    timeout-minutes: 358
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - name: Checkout CI scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: .github
+      - name: Build stage 2
+        id: stage
+        uses: ./.github/actions/tizentube_tvos_build_stage
+        with:
+          platform: tvos-arm64-device
+          build_type: ${{ inputs.build_type || 'qa' }}
+          ref_sha: ${{ github.event.pull_request.head.sha || github.sha }}
+          stage: '2'
+          previous_stage: '1'
+          last_stage: 'false'
+
+  stage3:
+    name: tvOS (stage 3)
+    needs: stage2
+    if: needs.stage2.outputs.done == 'false'
+    runs-on: macos-15
+    timeout-minutes: 358
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - name: Checkout CI scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: .github
+      - name: Build stage 3
+        id: stage
+        uses: ./.github/actions/tizentube_tvos_build_stage
+        with:
+          platform: tvos-arm64-device
+          build_type: ${{ inputs.build_type || 'qa' }}
+          ref_sha: ${{ github.event.pull_request.head.sha || github.sha }}
+          stage: '3'
+          previous_stage: '2'
+          last_stage: 'false'
+
+  stage4:
+    name: tvOS (stage 4)
+    needs: stage3
+    if: needs.stage3.outputs.done == 'false'
+    runs-on: macos-15
+    timeout-minutes: 358
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - name: Checkout CI scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: .github
+      - name: Build stage 4
+        id: stage
+        uses: ./.github/actions/tizentube_tvos_build_stage
+        with:
+          platform: tvos-arm64-device
+          build_type: ${{ inputs.build_type || 'qa' }}
+          ref_sha: ${{ github.event.pull_request.head.sha || github.sha }}
+          stage: '4'
+          previous_stage: '3'
+          last_stage: 'false'
+
+  stage5:
+    name: tvOS (stage 5)
+    needs: stage4
+    if: needs.stage4.outputs.done == 'false'
+    runs-on: macos-15
+    timeout-minutes: 358
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - name: Checkout CI scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: .github
+      - name: Build stage 5
+        id: stage
+        uses: ./.github/actions/tizentube_tvos_build_stage
+        with:
+          platform: tvos-arm64-device
+          build_type: ${{ inputs.build_type || 'qa' }}
+          ref_sha: ${{ github.event.pull_request.head.sha || github.sha }}
+          stage: '5'
+          previous_stage: '4'
+          last_stage: 'false'
+
+  stage6:
+    name: tvOS (stage 6)
+    needs: stage5
+    if: needs.stage5.outputs.done == 'false'
+    runs-on: macos-15
+    timeout-minutes: 358
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - name: Checkout CI scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: .github
+      - name: Build stage 6
+        id: stage
+        uses: ./.github/actions/tizentube_tvos_build_stage
+        with:
+          platform: tvos-arm64-device
+          build_type: ${{ inputs.build_type || 'qa' }}
+          ref_sha: ${{ github.event.pull_request.head.sha || github.sha }}
+          stage: '6'
+          previous_stage: '5'
+          last_stage: 'false'
+
+  stage7:
+    name: tvOS (stage 7)
+    needs: stage6
+    if: needs.stage6.outputs.done == 'false'
+    runs-on: macos-15
+    timeout-minutes: 358
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - name: Checkout CI scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: .github
+      - name: Build stage 7
+        id: stage
+        uses: ./.github/actions/tizentube_tvos_build_stage
+        with:
+          platform: tvos-arm64-device
+          build_type: ${{ inputs.build_type || 'qa' }}
+          ref_sha: ${{ github.event.pull_request.head.sha || github.sha }}
+          stage: '7'
+          previous_stage: '6'
+          last_stage: 'false'
+
+  stage8:
+    name: tvOS (stage 8)
+    needs: stage7
+    if: needs.stage7.outputs.done == 'false'
+    runs-on: macos-15
+    timeout-minutes: 358
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - name: Checkout CI scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: .github
+      - name: Build stage 8
+        id: stage
+        uses: ./.github/actions/tizentube_tvos_build_stage
+        with:
+          platform: tvos-arm64-device
+          build_type: ${{ inputs.build_type || 'qa' }}
+          ref_sha: ${{ github.event.pull_request.head.sha || github.sha }}
+          stage: '8'
+          previous_stage: '7'
+          last_stage: 'true'
+
+  publish:
+    name: Add the IPA to the release
+    needs: [stage1, stage2, stage3, stage4, stage5, stage6, stage7, stage8]
+    if: >-
+      always() && !cancelled() && github.event_name == 'push' &&
+      !contains(needs.*.result, 'failure') &&
+      contains(join(needs.*.outputs.done, ','), 'true')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download the app
+        uses: actions/download-artifact@v4
+        with:
+          name: tizentube-tvos-unsigned
+          path: dist
+
+      - name: Upload TizenTube-Cobalt-tvOS.ipa
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ls -la dist
+          test -f dist/TizenTube-Cobalt-tvOS.ipa
+          gn=$(gh api "repos/${GITHUB_REPOSITORY}/contents/cobalt/android/BUILD.gn?ref=${SHA}" \
+                 -H "Accept: application/vnd.github.raw")
+          version=$(sed -n 's/^ *tizentube_version_name *= *"\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' <<<"${gn}" | head -n1)
+          if [[ -z "${version}" ]]; then
+            echo "::warning::No version in cobalt/android/BUILD.gn: the IPA stays in the run artifacts."
+            exit 0
+          fi
+          TAG="v${version}"
+          # The Android workflow creates the release of a new version. It is
+          # usually done long before this build; wait up to 3 hours otherwise.
+          for i in $(seq 1 36); do
+            gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 && break
+            echo "Release ${TAG} not found yet, waiting (${i}/36)..."
+            sleep 300
+          done
+          if ! gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "::warning::Release ${TAG} does not exist: the IPA stays in the run artifacts."
+            exit 0
+          fi
+          # Only the build of the released commit goes into the release.
+          tag_sha=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TAG}" --jq .sha)
+          if [[ "${tag_sha}" != "${SHA}" ]]; then
+            echo "Release ${TAG} was made from ${tag_sha}, not ${SHA}: the IPA stays in the run artifacts."
+            exit 0
+          fi
+          gh release upload "${TAG}" dist/TizenTube-Cobalt-tvOS.ipa --clobber --repo "${GITHUB_REPOSITORY}"

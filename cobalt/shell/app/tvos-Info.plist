@@ -5,7 +5,7 @@
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>${PRODUCT_NAME}</string>
+  <string>TizenTube Cobalt</string>
   <key>CFBundleExecutable</key>
   <string>${EXECUTABLE_NAME}</string>
   <key>CFBundleIdentifier</key>
@@ -28,7 +28,7 @@
   <key>UILaunchStoryboardName</key>
   <string>LaunchScreen</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Allow content_shell access to microphone</string>
+  <string>TizenTube uses the microphone for voice search.</string>
   <key>NSUserTrackingUsageDescription</key>
   <string>This identifier will be used to deliver personalized ads to you.</string>
   <key>YTApplicationURL</key>
@@ -40,8 +40,7 @@
       <string>${BUNDLE_IDENTIFIER}</string>
       <key>CFBundleURLSchemes</key>
       <array>
-        <string>YouTube</string>
-        <string>YouTubeTV</string>
+        <string>tizentube</string>
       </array>
     </dict>
   </array>
