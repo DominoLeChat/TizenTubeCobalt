@@ -165,6 +165,16 @@ find "$APP" -mindepth 1 \( -name '*.framework' -o -name '*.dylib' \) -prune -pri
   done
 SH
 chmod +x replace.sh
+# Le moteur (Blink, V8) réserve de grandes plages d'adresses mémoire virtuelles.
+# tvOS ne le permet qu'avec ces autorisations. TT_SANS_EVA=1 pour s'en passer.
+ENTITLEMENTS_YML=""
+if [ "${TT_SANS_EVA:-0}" != "1" ]; then
+  ENTITLEMENTS_YML="    entitlements:
+      path: TizenTube.entitlements
+      properties:
+        com.apple.developer.kernel.extended-virtual-addressing: true
+        com.apple.developer.kernel.increased-memory-limit: true"
+fi
 cat > project.yml <<YML
 name: TizenTubeTV
 options:
@@ -176,6 +186,7 @@ targets:
     deploymentTarget: "17.0"
     scheme: {}
     sources: [Sources]
+$ENTITLEMENTS_YML
     postBuildScripts:
       - name: Remplacer par TizenTube
         path: replace.sh
