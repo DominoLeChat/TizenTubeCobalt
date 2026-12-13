@@ -66,6 +66,9 @@ ARGS_TMP="$(mktemp)"
   echo "v8_enable_pointer_compression = false"
   echo "v8_enable_sandbox = false"
   echo "cppgc_enable_caged_heap = false"
+  # The jitless Wasm interpreter (DrumBrake) needs pointer compression.
+  echo "v8_enable_webassembly = false"
+  echo "v8_enable_drumbrake = false"
   # Signed later on the user's Mac with their own (free) Apple account.
   echo "ios_enable_code_signing = false"
   echo "import(\"//cobalt/build/configs/${TT_PLATFORM}/args.gn\")"
