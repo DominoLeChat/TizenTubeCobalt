@@ -61,6 +61,11 @@ ARGS_TMP="$(mktemp)"
   esac
   echo "symbol_level = 0"
   echo "enable_stripping = false"
+  # Free Apple accounts cannot get the extended virtual addressing entitlement:
+  # keep V8 and Oilpan away from multi-GB address space cages.
+  echo "v8_enable_pointer_compression = false"
+  echo "v8_enable_sandbox = false"
+  echo "cppgc_enable_caged_heap = false"
   # Signed later on the user's Mac with their own (free) Apple account.
   echo "ios_enable_code_signing = false"
   echo "import(\"//cobalt/build/configs/${TT_PLATFORM}/args.gn\")"

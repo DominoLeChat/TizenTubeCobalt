@@ -166,9 +166,9 @@ find "$APP" -mindepth 1 \( -name '*.framework' -o -name '*.dylib' \) -prune -pri
 SH
 chmod +x replace.sh
 # Le moteur (Blink, V8) réserve de grandes plages d'adresses mémoire virtuelles.
-# tvOS ne le permet qu'avec ces autorisations. TT_SANS_EVA=1 pour s'en passer.
+# Ces autorisations exigent un compte développeur payant : TT_AVEC_EVA=1 pour les demander.
 ENTITLEMENTS_YML=""
-if [ "${TT_SANS_EVA:-0}" != "1" ]; then
+if [ "${TT_AVEC_EVA:-0}" = "1" ]; then
   ENTITLEMENTS_YML="    entitlements:
       path: TizenTube.entitlements
       properties:
