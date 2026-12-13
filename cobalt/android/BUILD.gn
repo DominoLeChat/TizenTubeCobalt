@@ -175,6 +175,7 @@ android_library("cobalt_main_java") {
     "apk/app/src/main/java/dev/cobalt/coat/NetworkStatus.java",
     "apk/app/src/main/java/dev/cobalt/coat/NullCobaltFactory.java",
     "apk/app/src/main/java/dev/cobalt/coat/ResourceOverlay.java",
+    "apk/app/src/main/java/dev/cobalt/coat/TizenTubeLauncherChannel.java",
     "apk/app/src/main/java/dev/cobalt/coat/TizenTubeUpdater.java",
     "apk/app/src/main/java/dev/cobalt/coat/javabridge/AmatiDeviceInspector.java",
     "apk/app/src/main/java/dev/cobalt/coat/javabridge/CobaltJavaScriptAndroidObject.java",

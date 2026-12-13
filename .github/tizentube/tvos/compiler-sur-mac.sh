@@ -13,7 +13,7 @@
 # trouvera l'app tout seul.
 set -euo pipefail
 
-BRANCH="${TT_BRANCH:-claude/project-thread-8gxsq5}"
+BRANCH="${TT_BRANCH:-main}"
 REPO_URL="https://github.com/DominoLeChat/TizenTubeCobalt.git"
 PLATFORM="tvos-arm64-device"
 BUILD_TYPE="${TT_BUILD_TYPE:-qa}"
@@ -115,10 +115,14 @@ APP="$(find "$SRC/$OUT_REL" -maxdepth 1 -name '*.app' -type d | head -1)"
 mkdir -p "$HERE/tizentube-tvos"
 rm -rf "$HERE/tizentube-tvos/cobalt.app"
 ditto "$APP" "$HERE/tizentube-tvos/cobalt.app"
+# Extension Top Shelf (carrousel de recommandations sur l'écran d'accueil).
+echo "Extension Top Shelf..."
+bash "$SRC/.github/tizentube/tvos/topshelf/build_topshelf.sh" "$HERE/tizentube-tvos/cobalt.app" \
+  || echo "(extension Top Shelf non compilée : l'app marchera sans le carrousel)"
 # IPA non signé pour ATVLoadly / Sideloadly (qui le signent avec ton compte).
 IPA_TMP="$(mktemp -d)"
 mkdir -p "$IPA_TMP/Payload"
-ditto "$APP" "$IPA_TMP/Payload/$(basename "$APP")"
+ditto "$HERE/tizentube-tvos/cobalt.app" "$IPA_TMP/Payload/$(basename "$APP")"
 rm -f "$HERE/TizenTube-Cobalt-tvOS.ipa"
 (cd "$IPA_TMP" && zip -qry -X "$HERE/TizenTube-Cobalt-tvOS.ipa" Payload)
 rm -rf "$IPA_TMP"

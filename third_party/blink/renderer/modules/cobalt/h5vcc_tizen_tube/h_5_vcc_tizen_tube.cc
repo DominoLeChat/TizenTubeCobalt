@@ -15,6 +15,7 @@
 #include "third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.h"
 
 #include "base/logging.h"
+#include "build/build_config.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
@@ -28,6 +29,9 @@
 #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 #include "starboard/shared/starboard/player/filter/audio_enhancer.h"
 #include "starboard/shared/starboard/player/filter/tizentube_debug_stats.h"
+#if BUILDFLAG(IS_IOS_TVOS)
+#include "cobalt/browser/tizentube_launcher/tizentube_launcher.h"
+#endif  // BUILDFLAG(IS_IOS_TVOS)
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
@@ -199,6 +203,19 @@ WTF::String H5vccTizenTube::GetDebugStats() {
   // the debug overlay is shown.
   return WTF::String::FromUTF8(starboard::TizenTubeDebugStats::ToJson(
       starboard::GetAudioEnhancerSettings().ToString()));
+}
+
+void H5vccTizenTube::SetLauncherRecommendations(const WTF::String& json) {
+  if (json.IsNull() || json.length() > 256 * 1024) {
+    return;
+  }
+#if BUILDFLAG(IS_ANDROID)
+  auto* env = base::android::AttachCurrentThread();
+  starboard::StarboardBridge* bridge = starboard::StarboardBridge::GetInstance();
+  bridge->SetLauncherRecommendations(env, json.Utf8().data());
+#elif BUILDFLAG(IS_IOS_TVOS)
+  cobalt::tizentube::SetTopShelfRecommendations(json.Utf8());
+#endif
 }
 
 void H5vccTizenTube::Trace(Visitor* visitor) const {

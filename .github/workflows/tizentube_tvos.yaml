@@ -27,7 +27,12 @@ on:
       - '.github/workflows/tizentube_tvos.yaml'
       - '.github/actions/tizentube_tvos_build_stage/**'
       - '.github/tizentube/tvos*'
+      - '.github/tizentube/tvos/**'
       - '.github/tizentube/sync.sh'
+      - 'cobalt/browser/tizentube_launcher/**'
+      - 'cobalt/shell/app/ios/**'
+      - 'third_party/blink/renderer/core/dom/tizentube_launcher_script.h'
+      - 'third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/**'
   pull_request:
     branches:
       - main
@@ -36,12 +41,18 @@ on:
       - 'starboard/tvos/**'
       - 'cobalt/BUILD.gn'
       - 'cobalt/shell/app/tvos*'
+      - 'cobalt/app/tvos/**'
       - 'cobalt/browser/tvos/**'
       - 'third_party/blink/renderer/core/dom/document.cc'
       - '.github/workflows/tizentube_tvos.yaml'
       - '.github/actions/tizentube_tvos_build_stage/**'
       - '.github/tizentube/tvos*'
+      - '.github/tizentube/tvos/**'
       - '.github/tizentube/sync.sh'
+      - 'cobalt/browser/tizentube_launcher/**'
+      - 'cobalt/shell/app/ios/**'
+      - 'third_party/blink/renderer/core/dom/tizentube_launcher_script.h'
+      - 'third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/**'
   workflow_dispatch:
     inputs:
       build_type:
