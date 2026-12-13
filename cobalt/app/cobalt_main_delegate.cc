@@ -16,6 +16,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 #include <variant>
 
@@ -94,6 +95,18 @@ std::optional<int> CobaltMainDelegate::BasicStartupComplete() {
   // TizenTube: on Apple TV, Chromium's QUIC (HTTP/3) stack could not keep up
   // with 4K60 streams (~20 Mb/s while the link does 900+). TCP/HTTP2 does.
   cl->AppendSwitch("disable-quic");
+  // TizenTube: V8 runs without JIT on Apple TV, so every function stays in
+  // the Ignition interpreter. Allocate inline-cache feedback on first call
+  // instead of after several calls, and keep bytecode instead of flushing
+  // and recompiling it. Costs a few MB, saves interpreter time.
+  {
+    std::string js_flags = cl->GetSwitchValueASCII("js-flags");
+    if (!js_flags.empty()) {
+      js_flags += " ";
+    }
+    js_flags += "--no-lazy-feedback-allocation --no-flush-bytecode";
+    cl->AppendSwitchASCII("js-flags", js_flags);
+  }
 #endif
   return content::ShellMainDelegate::BasicStartupComplete();
 }
