@@ -60,6 +60,7 @@ ARGS_TMP="$(mktemp)"
     *) echo "::error::Unsupported build type ${TT_BUILD_TYPE}" >&2; exit 1 ;;
   esac
   echo "symbol_level = 0"
+  echo "enable_stripping = false"
   # Signed later on the user's Mac with their own (free) Apple account.
   echo "ios_enable_code_signing = false"
   echo "import(\"//cobalt/build/configs/${TT_PLATFORM}/args.gn\")"

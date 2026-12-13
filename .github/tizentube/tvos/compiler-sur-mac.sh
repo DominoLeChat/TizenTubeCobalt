@@ -79,6 +79,7 @@ ARGS_TMP="$(mktemp)"
     gold) echo "is_official_build = true"; echo "cobalt_is_release_build = true" ;;
   esac
   echo "symbol_level = 0"
+  echo "enable_stripping = false"
   echo "ios_enable_code_signing = false"
   echo "import(\"//cobalt/build/configs/$PLATFORM/args.gn\")"
 } > "$ARGS_TMP"
