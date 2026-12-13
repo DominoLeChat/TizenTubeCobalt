@@ -18,8 +18,9 @@
 // The app writes them, already filtered for adult content, to
 // recommendations.json in the App Group container "group.<app bundle id>"
 // (cobalt/browser/tizentube_launcher/tizentube_launcher_tvos.mm). Without
-// that file, or when it is empty or older than a week, the extension returns
-// nil and tvOS shows the app's static Top Shelf image instead.
+// that file (also when the App Group could not be signed), or when it is empty
+// or older than a week, the extension shows a single full-screen item with
+// the TizenTube background (Background.jpg, 3840x2160) that opens the app.
 
 import Foundation
 import TVServices
@@ -45,7 +46,22 @@ final class ContentProvider: TVTopShelfContentProvider {
 
   override func loadTopShelfContent(
       completionHandler: @escaping (TVTopShelfContent?) -> Void) {
-    completionHandler(ContentProvider.makeContent())
+    completionHandler(ContentProvider.makeContent() ?? ContentProvider.background())
+  }
+
+  // Full-screen TizenTube background, shown instead of recommendations.
+  static func background() -> TVTopShelfContent? {
+    guard let image = Bundle.main.url(forResource: "Background", withExtension: "jpg"),
+          let link = URL(string: "tizentube://open")
+    else { return nil }
+    let item = TVTopShelfCarouselItem(identifier: "tizentube-background")
+    item.title = "TizenTube"
+    item.contextTitle = "YouTube sur Apple TV"
+    item.setImageURL(image, for: .screenScale1x)
+    item.setImageURL(image, for: .screenScale2x)
+    item.displayAction = TVTopShelfAction(url: link)
+    item.playAction = TVTopShelfAction(url: link)
+    return TVTopShelfCarouselContent(style: .actions, items: [item])
   }
 
   // io.github.dominolechat.tizentube.topshelf -> io.github.dominolechat.tizentube
