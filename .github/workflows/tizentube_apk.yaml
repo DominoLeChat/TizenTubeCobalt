@@ -229,7 +229,10 @@ jobs:
           else
             flags+=(--generate-notes)
           fi
-          if [[ "${PRERELEASE}" == "true" ]]; then
+          # Release notes that contain the line "<!-- prerelease -->" publish
+          # a pre-release (also on push to main). The in-app updater only
+          # follows /releases/latest, which never points to a pre-release.
+          if [[ "${PRERELEASE}" == "true" ]] || { [[ -f "${notes}" ]] && grep -qx '<!-- prerelease -->' "${notes}"; }; then
             flags+=(--prerelease)
           fi
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then

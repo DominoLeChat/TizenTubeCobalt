@@ -9,6 +9,25 @@
 name: TizenTube tvOS
 
 on:
+  # On main, a finished build adds TizenTube-Cobalt-tvOS.ipa to the release of
+  # the version in cobalt/android/BUILD.gn when that release was made from this
+  # commit (see the "publish" job).
+  push:
+    branches:
+      - main
+    paths:
+      - 'starboard/tvos/**'
+      - 'cobalt/BUILD.gn'
+      - 'cobalt/android/BUILD.gn'
+      - 'cobalt/app/**'
+      - 'cobalt/shell/app/**'
+      - 'cobalt/browser/tvos/**'
+      - 'base/allocator/partition_allocator/**'
+      - 'third_party/blink/renderer/core/dom/document.cc'
+      - '.github/workflows/tizentube_tvos.yaml'
+      - '.github/actions/tizentube_tvos_build_stage/**'
+      - '.github/tizentube/tvos*'
+      - '.github/tizentube/sync.sh'
   pull_request:
     branches:
       - main
@@ -256,3 +275,57 @@ jobs:
           stage: '8'
           previous_stage: '7'
           last_stage: 'true'
+
+  publish:
+    name: Add the IPA to the release
+    needs: [stage1, stage2, stage3, stage4, stage5, stage6, stage7, stage8]
+    if: >-
+      always() && !cancelled() && github.event_name == 'push' &&
+      !contains(needs.*.result, 'failure') &&
+      contains(join(needs.*.outputs.done, ','), 'true')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download the app
+        uses: actions/download-artifact@v4
+        with:
+          name: tizentube-tvos-unsigned
+          path: dist
+
+      - name: Upload TizenTube-Cobalt-tvOS.ipa
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ls -la dist
+          test -f dist/TizenTube-Cobalt-tvOS.ipa
+          gn=$(gh api "repos/${GITHUB_REPOSITORY}/contents/cobalt/android/BUILD.gn?ref=${SHA}" \
+                 -H "Accept: application/vnd.github.raw")
+          version=$(sed -n 's/^ *tizentube_version_name *= *"\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' <<<"${gn}" | head -n1)
+          if [[ -z "${version}" ]]; then
+            echo "::warning::No version in cobalt/android/BUILD.gn: the IPA stays in the run artifacts."
+            exit 0
+          fi
+          TAG="v${version}"
+          # The Android workflow creates the release of a new version. It is
+          # usually done long before this build; wait up to 3 hours otherwise.
+          for i in $(seq 1 36); do
+            gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 && break
+            echo "Release ${TAG} not found yet, waiting (${i}/36)..."
+            sleep 300
+          done
+          if ! gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "::warning::Release ${TAG} does not exist: the IPA stays in the run artifacts."
+            exit 0
+          fi
+          # Only the build of the released commit goes into the release.
+          tag_sha=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TAG}" --jq .sha)
+          if [[ "${tag_sha}" != "${SHA}" ]]; then
+            echo "Release ${TAG} was made from ${tag_sha}, not ${SHA}: the IPA stays in the run artifacts."
+            exit 0
+          fi
+          gh release upload "${TAG}" dist/TizenTube-Cobalt-tvOS.ipa --clobber --repo "${GITHUB_REPOSITORY}"
