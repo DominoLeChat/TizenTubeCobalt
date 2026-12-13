@@ -24,6 +24,7 @@
 #include "base/feature_list.h"
 #include "base/process/current_process.h"
 #include "base/threading/hang_watcher.h"
+#include "build/build_config.h"
 #include "build/buildflag.h"
 #include "cobalt/browser/cobalt_content_browser_client.h"
 #include "cobalt/browser/features.h"
@@ -89,6 +90,11 @@ std::optional<int> CobaltMainDelegate::BasicStartupComplete() {
 #endif
   base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
   cl->AppendSwitch(switches::kEnableAggressiveDOMStorageFlushing);
+#if BUILDFLAG(IS_IOS_TVOS)
+  // TizenTube: on Apple TV, Chromium's QUIC (HTTP/3) stack could not keep up
+  // with 4K60 streams (~20 Mb/s while the link does 900+). TCP/HTTP2 does.
+  cl->AppendSwitch("disable-quic");
+#endif
   return content::ShellMainDelegate::BasicStartupComplete();
 }
 
