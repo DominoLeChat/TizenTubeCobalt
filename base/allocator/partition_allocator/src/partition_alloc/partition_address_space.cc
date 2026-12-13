@@ -139,39 +139,48 @@ bool PartitionAddressSpace::IsIOSTestProcess() {
                suffix, suffix_length) == 0;
   };
 
-  if (has_suffix("Runner") || has_suffix("ios_web_view_inttests")) {
-    return true;
-  }
+  return has_suffix("Runner") || has_suffix("ios_web_view_inttests");
+}
 
-#if TARGET_OS_TV
-  // TizenTube: without the extended virtual addressing entitlement (not
-  // available when the app is signed with a free Apple account), tvOS cannot
-  // reserve the full-size pools and PartitionAddressSpace::Init() crashes.
-  // Probe once whether the full reservation (with its alignment slack) fits,
-  // and fall back to the small pools otherwise. The answer is cached so the
-  // pool size never changes during the life of the process.
-  static std::atomic<int> cached{-1};
-  int value = cached.load(std::memory_order_acquire);
-  if (value < 0) {
-    const size_t probe_size = kCorePoolSize * 4;
-    void* probe = mmap(nullptr, probe_size, PROT_NONE,
-                       MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (probe == MAP_FAILED) {
-      value = 1;
-    } else {
-      munmap(probe, probe_size);
-      value = 0;
-    }
-    int expected = -1;
-    if (!cached.compare_exchange_strong(expected, value,
-                                        std::memory_order_acq_rel)) {
-      value = expected;
-    }
+size_t PartitionAddressSpace::SelectedCorePoolSize() {
+  static std::atomic<size_t> cached{0};
+  size_t value = cached.load(std::memory_order_acquire);
+  if (value) {
+    return value;
   }
-  return value == 1;
+  if (IsIOSTestProcess()) {
+    value = kCorePoolSizeForIOSTestProcess;
+  } else {
+#if TARGET_OS_TV
+    // TizenTube: apps signed with a free Apple account cannot get the
+    // extended virtual addressing entitlement, so tvOS refuses to reserve the
+    // full-size pools. Pick the largest pool size (capped at 2 GiB, leaving
+    // address space for V8 and the rest) whose glued reservation, including
+    // its alignment slack, still fits.
+    value = kCorePoolSizeForIOSTestProcess;
+    constexpr size_t kMaxTvPoolSize =
+        kCorePoolSize < 2 * kGiB ? kCorePoolSize : 2 * kGiB;
+    for (size_t size = kMaxTvPoolSize; size > kCorePoolSizeForIOSTestProcess;
+         size /= 2) {
+      const size_t probe_size = size * 4;
+      void* probe = mmap(nullptr, probe_size, PROT_NONE,
+                         MAP_PRIVATE | MAP_ANON, -1, 0);
+      if (probe != MAP_FAILED) {
+        munmap(probe, probe_size);
+        value = size;
+        break;
+      }
+    }
 #else
-  return false;
+    value = kCorePoolSize;
 #endif  // TARGET_OS_TV
+  }
+  size_t expected = 0;
+  if (!cached.compare_exchange_strong(expected, value,
+                                      std::memory_order_acq_rel)) {
+    value = expected;
+  }
+  return value;
 }
 #endif  // PA_CONFIG(DYNAMICALLY_SELECT_POOL_SIZE)
 
