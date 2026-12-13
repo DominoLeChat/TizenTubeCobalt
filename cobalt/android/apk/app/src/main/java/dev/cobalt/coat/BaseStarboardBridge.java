@@ -1201,6 +1201,12 @@ public class BaseStarboardBridge {
     });
   }
 
+  /** Recommendations for the Android TV home screen, see TizenTubeLauncherChannel. */
+  @CalledByNative
+  protected void setLauncherRecommendations(String json) {
+    TizenTubeLauncherChannel.update(mAppContext, json);
+  }
+
   private static boolean isMultiple(float refreshRate, float fps, float tolerance) {
     float ratio = refreshRate / fps;
     float nearestInt = Math.round(ratio);

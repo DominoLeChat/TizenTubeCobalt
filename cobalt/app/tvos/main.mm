@@ -66,6 +66,30 @@ static const char** g_argv = nullptr;
     return;
   }
 
+  // Top Shelf items open tizentube://watch?v=<id>: hand YouTube the same
+  // link as a shared https://www.youtube.com/watch?v=<id> URL, which it
+  // knows how to open. tizentube://open only brings the app up.
+  if ([url.scheme caseInsensitiveCompare:@"tizentube"] == NSOrderedSame) {
+    NSURLComponents* components = [NSURLComponents componentsWithURL:url
+                                             resolvingAgainstBaseURL:NO];
+    NSString* video_id = nil;
+    for (NSURLQueryItem* item in components.queryItems) {
+      if ([item.name isEqualToString:@"v"]) {
+        video_id = item.value;
+      }
+    }
+    NSCharacterSet* invalid = [[NSCharacterSet
+        characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                                           @"abcdefghijklmnopqrstuvwxyz"
+                                           @"0123456789-_"] invertedSet];
+    if (![url.host isEqualToString:@"watch"] || video_id.length != 11 ||
+        [video_id rangeOfCharacterFromSet:invalid].location != NSNotFound) {
+      return;
+    }
+    url = [NSURL URLWithString:[@"https://www.youtube.com/watch?v="
+                                   stringByAppendingString:video_id]];
+  }
+
   GURL parsedURL = net::GURLWithNSURL(url);
 
   if (!parsedURL.is_valid() || parsedURL.scheme().length() == 0) {

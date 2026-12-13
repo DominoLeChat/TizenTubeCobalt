@@ -185,6 +185,7 @@
 #include "third_party/blink/renderer/core/dom/tizentube_audio_settings_script.h"
 #include "third_party/blink/renderer/core/dom/tizentube_bundled_userscript.h"
 #include "third_party/blink/renderer/core/dom/tizentube_debug_overlay_script.h"
+#include "third_party/blink/renderer/core/dom/tizentube_launcher_script.h"
 #include "third_party/blink/renderer/core/dom/transform_source.h"
 #include "third_party/blink/renderer/core/dom/tree_walker.h"
 #include "third_party/blink/renderer/core/dom/visited_link_state.h"
@@ -4081,6 +4082,11 @@ void Document::ImplicitClose() {
         // from the player's settings panel.
         ClassicScript::CreateUnspecifiedScript(
             String::FromUTF8(kTizenTubeDebugOverlayScript))
+            ->RunScript(window);
+        // Recommendations for the system launcher (Top Shelf on Apple TV,
+        // home screen channel on Android TV), filtered for adult content.
+        ClassicScript::CreateUnspecifiedScript(
+            String::FromUTF8(kTizenTubeLauncherScript))
             ->RunScript(window);
       }
 

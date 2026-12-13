@@ -38,4 +38,8 @@ interface H5vccTizenTube {
   // off, and returns the media pipeline state, CPU and memory use as JSON.
   void SetDebugStatsEnabled(boolean enabled);
   DOMString GetDebugStats();
+  // Recommendations for the system launcher, as JSON (see
+  // third_party/blink/renderer/core/dom/tizentube_launcher_script.h): the
+  // Top Shelf carousel on Apple TV, a home screen channel on Android TV.
+  void SetLauncherRecommendations(DOMString json);
 };

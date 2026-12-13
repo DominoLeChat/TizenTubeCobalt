@@ -69,6 +69,7 @@ class MODULES_EXPORT H5vccTizenTube final
   void SetAudioEnhancement(const Vector<double>& values);
   void SetDebugStatsEnabled(bool enabled);
   WTF::String GetDebugStats();
+  void SetLauncherRecommendations(const WTF::String& json);
 
   bool EnsureReceiverIsBound();
 
