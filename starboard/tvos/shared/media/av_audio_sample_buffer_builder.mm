@@ -14,9 +14,13 @@
 
 #import "starboard/tvos/shared/media/av_audio_sample_buffer_builder.h"
 
+#include <memory>
+#include <string>
 #include <vector>
 
 #include "starboard/shared/starboard/player/decoded_audio_internal.h"
+#include "starboard/shared/starboard/player/filter/audio_enhancer.h"
+#include "starboard/shared/starboard/player/filter/tizentube_debug_stats.h"
 #include "third_party/opus/src/include/opus.h"
 #include "third_party/opus/src/include/opus_multistream.h"
 
@@ -157,6 +161,24 @@ class OpusAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
     if (error != OPUS_OK) {
       RecordError("Failed to create decoder");
     }
+    // TizenTube: Opus is decoded here to PCM before AVSampleBufferAudioRenderer,
+    // so this is where the audio effects (EQ, harmonics, dynamics...) of the
+    // Android version can run on Apple TV.
+    audio_enhancer_ = std::make_unique<AudioEnhancer>(
+        audio_stream_info_.number_of_channels,
+        audio_stream_info_.samples_per_second);
+    TizenTubeDebugStats::ReportAudioPath(
+        "PCM (AVSampleBufferAudioRenderer)",
+        std::to_string(audio_stream_info_.number_of_channels) + " ch, " +
+            std::to_string(audio_stream_info_.samples_per_second) + " Hz",
+        "opus");
+  }
+
+  void Reset() override {
+    AVAudioSampleBufferBuilder::Reset();
+    if (audio_enhancer_) {
+      audio_enhancer_->Reset();
+    }
   }
 
   ~OpusAVSampleBufferBuilder() override {
@@ -197,6 +219,30 @@ class OpusAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
 
     SB_DCHECK(decoded_frames == frams_size);
 
+    if (audio_enhancer_ && decoded_frames > 0) {
+      float* pcm = reinterpret_cast<float*>(decoded_audio.data());
+      const int samples = decoded_frames * audio_stream_info_.number_of_channels;
+      const bool measure = TizenTubeDebugStats::IsEnabled();
+      float peak_in = 0;
+      int64_t start_ns = 0;
+      if (measure) {
+        peak_in = TizenTubeDebugStats::Peak(pcm, samples);
+        start_ns = TizenTubeDebugStats::MonotonicNowNs();
+      }
+      audio_enhancer_->Process(pcm, decoded_frames,
+                               GetAudioEnhancerSettings());
+      int limited_frames = 0;
+      float limiter_min_gain = 1.f;
+      audio_enhancer_->TakeLimiterStats(&limited_frames, &limiter_min_gain);
+      if (measure) {
+        TizenTubeDebugStats::ReportAudioProcessing(
+            peak_in, TizenTubeDebugStats::Peak(pcm, samples),
+            TizenTubeDebugStats::MonotonicNowNs() - start_ns,
+            decoded_frames, audio_stream_info_.samples_per_second,
+            limited_frames, limiter_min_gain);
+      }
+    }
+
     CMBlockBufferRef block;
     OSStatus status = CMBlockBufferCreateWithMemoryBlock(
         NULL, NULL, decoded_audio.size_in_bytes(), NULL, NULL, 0,
@@ -230,6 +276,7 @@ class OpusAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
  private:
   CMAudioFormatDescriptionRef format_description_ = {0};
   OpusMSDecoder* opus_decoder_ = nullptr;
+  std::unique_ptr<AudioEnhancer> audio_enhancer_;
 };
 
 const int kAc3FramesPerPacket = 1536;
