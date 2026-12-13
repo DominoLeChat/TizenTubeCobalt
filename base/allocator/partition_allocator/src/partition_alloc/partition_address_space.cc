@@ -26,7 +26,11 @@
 #include "partition_alloc/thread_isolation/thread_isolation.h"
 
 #if PA_BUILDFLAG(IS_IOS)
+#include <TargetConditionals.h>
 #include <mach-o/dyld.h>
+#include <sys/mman.h>
+
+#include <atomic>
 #endif
 
 #if PA_BUILDFLAG(IS_WIN)
@@ -135,7 +139,39 @@ bool PartitionAddressSpace::IsIOSTestProcess() {
                suffix, suffix_length) == 0;
   };
 
-  return has_suffix("Runner") || has_suffix("ios_web_view_inttests");
+  if (has_suffix("Runner") || has_suffix("ios_web_view_inttests")) {
+    return true;
+  }
+
+#if TARGET_OS_TV
+  // TizenTube: without the extended virtual addressing entitlement (not
+  // available when the app is signed with a free Apple account), tvOS cannot
+  // reserve the full-size pools and PartitionAddressSpace::Init() crashes.
+  // Probe once whether the full reservation (with its alignment slack) fits,
+  // and fall back to the small pools otherwise. The answer is cached so the
+  // pool size never changes during the life of the process.
+  static std::atomic<int> cached{-1};
+  int value = cached.load(std::memory_order_acquire);
+  if (value < 0) {
+    const size_t probe_size = kCorePoolSize * 4;
+    void* probe = mmap(nullptr, probe_size, PROT_NONE,
+                       MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (probe == MAP_FAILED) {
+      value = 1;
+    } else {
+      munmap(probe, probe_size);
+      value = 0;
+    }
+    int expected = -1;
+    if (!cached.compare_exchange_strong(expected, value,
+                                        std::memory_order_acq_rel)) {
+      value = expected;
+    }
+  }
+  return value == 1;
+#else
+  return false;
+#endif  // TARGET_OS_TV
 }
 #endif  // PA_CONFIG(DYNAMICALLY_SELECT_POOL_SIZE)
 
