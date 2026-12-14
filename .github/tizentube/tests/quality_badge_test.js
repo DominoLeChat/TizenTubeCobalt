@@ -1,0 +1,145 @@
+// Tests for the 4K / HDR thumbnail badges
+// (third_party/blink/renderer/core/dom/tizentube_quality_badge_script.h).
+//
+//   node .github/tizentube/tests/quality_badge_test.js
+//
+// Needs Playwright with Chromium. Loads a page shaped like YouTube's TV home
+// screen (thumbnails as <img> and as background-image), answers the player
+// requests with made-up formats, and checks the badges.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+const { chromium } = require('playwright');
+
+const header = fs.readFileSync(path.join(__dirname,
+    '../../../third_party/blink/renderer/core/dom/tizentube_quality_badge_script.h'), 'utf8');
+const js = header.split('R"JS(')[1].split(')JS"')[0];
+
+const fmt = (w, h, label, extra) => Object.assign(
+    { mimeType: 'video/webm; codecs="vp9"', width: w, height: h, qualityLabel: label }, extra || {});
+const PLAYER = {
+  UHDUHDUHD01: [fmt(1920, 1080, '1080p'), fmt(3840, 2160, '2160p60')],
+  HDRHDRHDR01: [fmt(3840, 2160, '2160p60 HDR', { colorInfo: {
+      transferCharacteristics: 'COLOR_TRANSFER_CHARACTERISTICS_SMPTEST2084' } })],
+  HDONLYHD001: [fmt(1920, 1080, '1080p'), fmt(1280, 720, '720p')],
+  SCOPEUHD001: [fmt(3840, 1608, '2160p')],
+  VERTUHD0001: [fmt(2160, 3840, '2160p')],
+  EIGHTK00001: [fmt(7680, 4320, '4320p')],
+  HLG1080P001: [fmt(1920, 1080, '1080p HDR', { colorInfo: {
+      transferCharacteristics: 'COLOR_TRANSFER_CHARACTERISTICS_ARIB_STD_B67' } })],
+  RECYCLED001: [fmt(3840, 2160, '2160p')],
+  BIGHERO0001: [fmt(3840, 2160, '2160p')],
+};
+
+const tiles = [
+  ['img', 'UHDUHDUHD01'], ['bg', 'HDRHDRHDR01'], ['img', 'HDONLYHD001'],
+  ['bg', 'SCOPEUHD001'], ['img', 'VERTUHD0001'], ['img', 'EIGHTK00001'],
+  ['bg', 'HLG1080P001'], ['bg', 'FAILING0001'], ['img', 'RECYCLED001'],
+];
+const html = `<!DOCTYPE html><html><head><style>
+  body { margin: 0; background: #111; width: 1920px; height: 1080px; }
+  .tile { display: inline-block; width: 400px; height: 225px; margin: 10px; }
+  .thumb { width: 100%; height: 100%; background-size: cover; }
+  img.thumb { display: block; }
+  .hero { position: absolute; top: 0; left: 0; width: 1920px; height: 1080px; z-index: -1; }
+</style></head><body>
+${tiles.map(([kind, id], i) => kind === 'img'
+    ? `<div class="tile" id="t${i}"><div class="wrap"><img class="thumb" src="https://i.ytimg.com/vi/${id}/hqdefault.jpg?sqp=x"></div></div>`
+    : `<div class="tile" id="t${i}"><div class="thumb" style="background-image: url(&quot;https://i.ytimg.com/vi_webp/${id}/maxresdefault.webp&quot;)"></div></div>`).join('')}
+<div class="hero" style="background-image: url(https://i.ytimg.com/vi/BIGHERO0001/maxresdefault.jpg)"></div>
+</body></html>`;
+
+(async () => {
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+  const requested = [];
+  await page.route('https://i.ytimg.com/**', r => r.fulfill({ status: 404, body: '' }));
+  await page.route('https://www.youtube.com/youtubei/v1/player**', async r => {
+    const body = JSON.parse(r.request().postData());
+    requested.push(body.videoId);
+    assert.strictEqual(body.context.client.clientName, 'TVHTML5');
+    if (body.videoId === 'FAILING0001') return r.fulfill({ status: 500, body: '' });
+    const formats = PLAYER[body.videoId];
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      playabilityStatus: { status: 'OK' },
+      videoDetails: { videoId: body.videoId },
+      streamingData: { adaptiveFormats: formats.concat([
+        { mimeType: 'audio/webm; codecs="opus"', bitrate: 160000 }]) } }) });
+  });
+  await page.route('https://tv.test/', r => r.fulfill({ status: 200, contentType: 'text/html', body: html }));
+  await page.goto('https://tv.test/');
+  await page.evaluate(js);
+
+  const badges = () => page.evaluate(() => {
+    const out = {};
+    document.querySelectorAll('.tile').forEach(t => {
+      const b = t.querySelector('.ttc-quality-badge');
+      out[t.id] = b ? b.textContent : '';
+    });
+    out.hero = document.querySelector('.hero .ttc-quality-badge') ? 'badge' : '';
+    return out;
+  });
+
+  await page.waitForFunction(() => window.__ttcQualityBadge.state().requests >= 9, null, { timeout: 15000 });
+  await page.waitForTimeout(1500);
+  let b = await badges();
+  console.log(b);
+  assert.deepStrictEqual(b, {
+    t0: '4K', t1: '4K HDR', t2: '', t3: '4K', t4: '4K', t5: '8K', t6: 'HDR',
+    t7: '', t8: '4K', hero: '' });
+  assert(!requested.includes('BIGHERO0001'), 'full screen picture must be skipped');
+
+  // Badge placement: inside the thumbnail, bottom left, size from its width.
+  const box = await page.evaluate(() => {
+    const b = document.querySelector('#t1 .ttc-quality-badge').getBoundingClientRect();
+    const t = document.querySelector('#t1 .thumb').getBoundingClientRect();
+    return { b: [b.left, b.bottom, b.height], t: [t.left, t.bottom] };
+  });
+  assert(box.b[0] > box.t[0] && box.b[0] < box.t[0] + 20, 'left edge');
+  assert(box.b[1] < box.t[1] && box.b[1] > box.t[1] - 20, 'bottom edge');
+  assert(box.b[2] > 18 && box.b[2] < 40, 'height ' + box.b[2]);
+
+  // Recycled tile: the thumbnail now shows a 1080p video, the badge goes.
+  await page.evaluate(() => {
+    document.querySelector('#t8 img').src = 'https://i.ytimg.com/vi/HDONLYHD001/hqdefault.jpg';
+  });
+  await page.waitForTimeout(1300);
+  b = await badges();
+  assert.strictEqual(b.t8, '');
+
+  // No video is asked twice.
+  assert.strictEqual(new Set(requested).size, requested.length, 'duplicates: ' + requested);
+
+  // Cache: a reload asks nothing again (except the failed one, not cached).
+  const before = requested.length;
+  await page.goto('https://tv.test/');
+  await page.evaluate(js);
+  await page.waitForTimeout(1500);
+  b = await badges();
+  assert.strictEqual(b.t1, '4K HDR');
+  assert.deepStrictEqual(requested.slice(before), ['FAILING0001']);
+
+  // Turned off from the configuration.
+  await page.evaluate(() => window.__ttcQualityBadge.setEnabled(false));
+  await page.waitForTimeout(1200);
+  b = await badges();
+  assert(Object.values(b).every(v => v === ''), 'all badges removed');
+  const conf = await page.evaluate(() => JSON.parse(localStorage.getItem('ytaf-configuration')));
+  assert.strictEqual(conf.ttcQualityBadge, false);
+
+  // Unit checks.
+  const unit = await page.evaluate(() => {
+    const q = window.__ttcQualityBadge;
+    return {
+      id1: q._idOf('https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=abcdefghijk&time=3'),
+      wrongId: q._qualityOf({ videoDetails: { videoId: 'x' }, streamingData: { adaptiveFormats: [] } }, 'y'),
+      botCheck: q._qualityOf({ playabilityStatus: { status: 'LOGIN_REQUIRED' } }, 'y'),
+      removed: q._qualityOf({ playabilityStatus: { status: 'ERROR' } }, 'y'),
+    };
+  });
+  assert.deepStrictEqual(unit, { id1: 'abcdefghijk', wrongId: null, botCheck: null, removed: 0 });
+
+  await browser.close();
+  console.log('quality badge tests: OK');
+})().catch(e => { console.error(e); process.exit(1); });

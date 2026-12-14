@@ -1,0 +1,370 @@
+// Copyright 2026 The TizenTube Cobalt Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#ifndef THIRD_PARTY_BLINK_RENDERER_CORE_DOM_TIZENTUBE_QUALITY_BADGE_SCRIPT_H_
+#define THIRD_PARTY_BLINK_RENDERER_CORE_DOM_TIZENTUBE_QUALITY_BADGE_SCRIPT_H_
+
+namespace blink {
+
+// "4K" / "8K" / "HDR" badges on video thumbnails, like the ones YouTube used
+// to show next to its search results. Same script on Android TV and Apple TV.
+//
+// YouTube's TV pages no longer say which videos exist in 4K, so the script
+// asks: every second it looks for the thumbnails on screen (an <img> or an
+// inline background-image from i.ytimg.com/vi/<id>/, or a DeArrow thumbnail),
+// and for each video it doesn't know yet it makes an anonymous player request
+// and reads the formats on offer:
+//   - "8K" when a format reaches 4320p, "4K" when one reaches 2160p (the
+//     quality label, or 3840 pixels on the long side);
+//   - "HDR" when a format is HDR (PQ or HLG).
+// Answers are cached in localStorage (4K videos for 60 days, the others for 2
+// days, since a new upload gets its 4K formats once YouTube has processed
+// them). At most 2 requests run at a time, 1 while a video plays, and the
+// script backs off after repeated failures (network trouble, bot check).
+//
+// Turned off with the configuration key "ttcQualityBadge" = false in
+// localStorage "ytaf-configuration" (the TizenTube userscript's settings), or
+// from the remote inspector: window.__ttcQualityBadge.setEnabled(false).
+// window.__ttcQualityBadge.state() shows the cache and the queue.
+//
+// Runs in the main world and only builds DOM nodes (no innerHTML), so neither
+// YouTube's CSP nor its Trusted Types policy is an issue.
+inline constexpr char kTizenTubeQualityBadgeScript[] = R"JS((function() {
+  'use strict';
+  if (window.__ttcQualityBadge) return;
+
+  var CACHE_KEY = 'tizentube.qualitybadge';
+  var CONFIG_KEY = 'ytaf-configuration';
+  var ENABLED_KEY = 'ttcQualityBadge';
+  var HIT_TTL_MS = 60 * 24 * 3600 * 1000;
+  var MISS_TTL_MS = 2 * 24 * 3600 * 1000;
+  var RETRY_MS = 10 * 60 * 1000;
+  var BACKOFF_MS = 15 * 60 * 1000;
+  var MAX_FAILS = 5;
+  var MAX_CACHE = 3000;
+  var SCAN_MS = 1000;
+  var Q_4K = 1, Q_HDR = 2, Q_8K = 4;
+  var BADGE_CLASS = 'ttc-quality-badge';
+  var LOG = '[TizenTube 4K]';
+
+  var nativeParse = JSON.parse;
+  var nativeStringify = JSON.stringify;
+  var cache = loadCache();
+  var queue = [], queued = {}, inflight = {}, retryAt = {};
+  var running = 0, fails = 0, pausedUntil = 0, saveTimer = 0;
+  var stats = { requests: 0, failures: 0 };
+
+  // ---------------------------------------------------------------------
+  // Settings and cache.
+  function enabled() {
+    try {
+      var c = nativeParse(localStorage.getItem(CONFIG_KEY) || '{}') || {};
+      return c[ENABLED_KEY] !== false;
+    } catch (e) {
+      return true;
+    }
+  }
+  function setEnabled(on) {
+    try {
+      var c = nativeParse(localStorage.getItem(CONFIG_KEY) || '{}') || {};
+      c[ENABLED_KEY] = !!on;
+      localStorage.setItem(CONFIG_KEY, nativeStringify(c));
+    } catch (e) {}
+    if (!on) removeAll();
+  }
+
+  function loadCache() {
+    try { return nativeParse(localStorage.getItem(CACHE_KEY) || '{}') || {}; }
+    catch (e) { return {}; }
+  }
+  function fresh(entry, now) {
+    return entry && now - entry[1] < (entry[0] & (Q_4K | Q_8K) ? HIT_TTL_MS : MISS_TTL_MS);
+  }
+  function saveSoon() {
+    if (!saveTimer) saveTimer = setTimeout(save, 3000);
+  }
+  function save() {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = 0;
+    var now = Date.now(), keep = {}, n = 0;
+    Object.keys(cache).sort(function(a, b) { return cache[b][1] - cache[a][1]; })
+        .forEach(function(k) {
+          if (n < MAX_CACHE && fresh(cache[k], now)) { keep[k] = cache[k]; n++; }
+        });
+    cache = keep;
+    try { localStorage.setItem(CACHE_KEY, nativeStringify(keep)); } catch (e) {}
+  }
+  window.addEventListener('pagehide', function() { if (saveTimer) save(); });
+
+  // ---------------------------------------------------------------------
+  // Player request.
+  function cfg(name) {
+    try {
+      if (window.ytcfg && window.ytcfg.get) {
+        var v = window.ytcfg.get(name);
+        if (v) return v;
+      }
+    } catch (e) {}
+    try { return window.yt && window.yt.config_ && window.yt.config_[name]; }
+    catch (e) { return undefined; }
+  }
+
+  // Quality flags of a player response, or null when it says nothing (bot
+  // check, network error, private video...).
+  function qualityOf(resp, id) {
+    if (!resp || typeof resp !== 'object') return null;
+    if (resp.videoDetails && resp.videoDetails.videoId &&
+        resp.videoDetails.videoId !== id) return null;
+    var sd = resp.streamingData;
+    var formats = sd ? (sd.adaptiveFormats || []).concat(sd.formats || []) : [];
+    if (!formats.length) {
+      var ps = resp.playabilityStatus;
+      // Unplayable for good (removed, private...): nothing to show.
+      if (ps && ps.status && ps.status !== 'OK' &&
+          ps.status !== 'LOGIN_REQUIRED') return 0;
+      return null;
+    }
+    var q = 0;
+    formats.forEach(function(f) {
+      if (!f || (f.mimeType && f.mimeType.indexOf('video/') !== 0)) return;
+      var w = f.width || 0, h = f.height || 0;
+      var m = /^(\d+)p/.exec(f.qualityLabel || '');
+      var label = m ? parseInt(m[1], 10) : 0;
+      var long = Math.max(w, h), p = Math.max(label, Math.min(w, h));
+      if (p >= 4320 || long >= 7680) q |= Q_8K | Q_4K;
+      else if (p >= 2160 || long >= 3840) q |= Q_4K;
+      var ci = f.colorInfo || {};
+      if (/HDR/.test(f.qualityLabel || '') ||
+          ci.transferCharacteristics === 'COLOR_TRANSFER_CHARACTERISTICS_SMPTEST2084' ||
+          ci.transferCharacteristics === 'COLOR_TRANSFER_CHARACTERISTICS_ARIB_STD_B67') {
+        q |= Q_HDR;
+      }
+    });
+    return q;
+  }
+
+  function request(id) {
+    var ctx = cfg('INNERTUBE_CONTEXT');
+    var c = (ctx && ctx.client) || {};
+    var body = {
+      context: { client: {
+        clientName: c.clientName || 'TVHTML5',
+        clientVersion: c.clientVersion || cfg('INNERTUBE_CLIENT_VERSION') ||
+            '7.20251201.08.00',
+        hl: c.hl || 'fr',
+        gl: c.gl || 'FR'
+      } },
+      videoId: id,
+      racyCheckOk: true,
+      contentCheckOk: true
+    };
+    var key = cfg('INNERTUBE_API_KEY');
+    var url = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false' +
+              (key ? '&key=' + encodeURIComponent(key) : '');
+    stats.requests++;
+    return fetch(url, {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json' },
+      body: nativeStringify(body)
+    }).then(function(r) {
+      if (!r.ok) return null;
+      return r.text().then(function(t) { return qualityOf(nativeParse(t), id); });
+    }).catch(function() { return null; });
+  }
+
+  function playing() {
+    var v = document.querySelector('video');
+    return !!v && !v.paused && !v.ended && v.readyState > 2;
+  }
+
+  function pump() {
+    var limit = playing() ? 1 : 2;
+    while (running < limit && queue.length && Date.now() >= pausedUntil) {
+      var id = queue.pop();  // most recently seen first
+      delete queued[id];
+      inflight[id] = true;
+      running++;
+      request(id).then(done.bind(null, id), done.bind(null, id, null));
+    }
+  }
+
+  function done(id, q) {
+    running--;
+    delete inflight[id];
+    if (q === null || q === undefined) {
+      stats.failures++;
+      retryAt[id] = Date.now() + RETRY_MS;
+      if (++fails >= MAX_FAILS) {
+        pausedUntil = Date.now() + BACKOFF_MS;
+        fails = 0;
+        try { console.info(LOG + ' too many failures, pausing 15 min'); } catch (e) {}
+      }
+    } else {
+      fails = 0;
+      cache[id] = [q, Date.now()];
+      saveSoon();
+      scan();
+    }
+    pump();
+  }
+
+  // ---------------------------------------------------------------------
+  // Thumbnails on screen.
+  var ID_RES = [
+    /\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\//,
+    /[?&]videoID=([A-Za-z0-9_-]{11})/
+  ];
+  function idOf(url) {
+    if (!url) return null;
+    for (var i = 0; i < ID_RES.length; i++) {
+      var m = ID_RES[i].exec(url);
+      if (m) return m[1];
+    }
+    return null;
+  }
+
+  // The thumbnail elements and their video ids.
+  function thumbnails() {
+    var out = [];
+    var nodes = document.querySelectorAll(
+        'img[src*="/vi/"], img[src*="/vi_webp/"], img[src*="videoID="],' +
+        '[style*="/vi/"], [style*="/vi_webp/"], [style*="videoID="]');
+    var maxW = (window.innerWidth || 1920) * 0.6;
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var url = el.tagName === 'IMG' ? el.getAttribute('src') :
+          (el.style && el.style.backgroundImage) || '';
+      var id = idOf(url);
+      if (!id) continue;
+      var host = el.tagName === 'IMG' ? el.parentElement : el;
+      if (!host || host.closest('.ytaf-ui-container')) continue;
+      var w = host.offsetWidth;
+      // Hidden, or a full screen picture (player background, end screen).
+      if (!w || w > maxW || w < 120) continue;
+      out.push({ host: host, id: id, width: w });
+    }
+    return out;
+  }
+
+  function label(q) {
+    var parts = [];
+    if (q & Q_8K) parts.push('8K');
+    else if (q & Q_4K) parts.push('4K');
+    if (q & Q_HDR) parts.push('HDR');
+    return parts.join(' ');
+  }
+
+  function badgeOf(host) {
+    for (var c = host.lastElementChild; c; c = c.previousElementSibling) {
+      if (c.classList && c.classList.contains(BADGE_CLASS)) return c;
+    }
+    return null;
+  }
+
+  function show(host, text, width) {
+    var b = badgeOf(host);
+    if (!text) {
+      if (b) b.remove();
+      return;
+    }
+    var size = Math.max(14, Math.round(width * 0.045));
+    if (!b) {
+      b = document.createElement('div');
+      b.className = BADGE_CLASS;
+      var s = b.style;
+      s.position = 'absolute';
+      s.left = '0.45em';
+      s.bottom = '0.45em';
+      s.zIndex = '2';
+      s.padding = '0.12em 0.36em';
+      s.borderRadius = '0.22em';
+      s.background = 'rgba(0, 0, 0, 0.8)';
+      s.color = '#fff';
+      s.fontFamily = 'Roboto, "YouTube Noto", Arial, sans-serif';
+      s.fontWeight = '500';
+      s.lineHeight = '1.2';
+      s.letterSpacing = '0.02em';
+      s.pointerEvents = 'none';
+      s.whiteSpace = 'nowrap';
+      if (getComputedStyle(host).position === 'static') {
+        host.style.position = 'relative';
+      }
+      host.appendChild(b);
+    }
+    if (b.textContent !== text) b.textContent = text;
+    if (b.__ttcSize !== size) {
+      b.style.fontSize = size + 'px';
+      b.__ttcSize = size;
+    }
+  }
+
+  function removeAll() {
+    var list = document.querySelectorAll('.' + BADGE_CLASS);
+    for (var i = 0; i < list.length; i++) list[i].remove();
+  }
+
+  function scan() {
+    if (!document.body) return;
+    if (!enabled()) return;
+    var now = Date.now();
+    thumbnails().forEach(function(t) {
+      var entry = cache[t.id];
+      if (entry) {
+        // Recycled tiles: the badge follows the thumbnail's current video.
+        show(t.host, label(entry[0]), t.width);
+        if (fresh(entry, now)) return;
+      } else {
+        show(t.host, '', t.width);
+      }
+      if (queued[t.id] || inflight[t.id] || (retryAt[t.id] && now < retryAt[t.id])) return;
+      queued[t.id] = true;
+      queue.push(t.id);
+    });
+    if (queue.length > 60) {
+      queue.splice(0, queue.length - 60).forEach(function(id) { delete queued[id]; });
+    }
+    pump();
+  }
+
+  setInterval(function() {
+    try { scan(); } catch (e) {}
+  }, SCAN_MS);
+
+  window.__ttcQualityBadge = {
+    setEnabled: setEnabled,
+    state: function() {
+      var hits = 0;
+      Object.keys(cache).forEach(function(k) { if (cache[k][0] & Q_4K) hits++; });
+      return { enabled: enabled(), cached: Object.keys(cache).length, uhd: hits,
+               queued: queue.length, running: running,
+               pausedUntil: pausedUntil ? new Date(pausedUntil).toISOString() : null,
+               requests: stats.requests, failures: stats.failures };
+    },
+    clearCache: function() {
+      cache = {};
+      try { localStorage.removeItem(CACHE_KEY); } catch (e) {}
+      removeAll();
+    },
+    // For tests.
+    _qualityOf: qualityOf,
+    _idOf: idOf,
+    _label: label,
+    _scan: scan
+  };
+})();)JS";
+
+}  // namespace blink
+
+#endif  // THIRD_PARTY_BLINK_RENDERER_CORE_DOM_TIZENTUBE_QUALITY_BADGE_SCRIPT_H_
