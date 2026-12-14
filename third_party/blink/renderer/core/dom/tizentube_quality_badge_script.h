@@ -36,6 +36,10 @@ namespace blink {
 // Player answers that the app fetches itself (previews, playback) are read
 // too, at no cost.
 //
+// The badge goes at the end of the tile's metadata line, after the views and
+// the date, as small grey boxes like YouTube's former badges; tiles without a
+// metadata line get it in the thumbnail's bottom left corner.
+//
 // Turned off with the configuration key "ttcQualityBadge" = false in
 // localStorage "ytaf-configuration" (the TizenTube userscript's settings), or
 // from the remote inspector: window.__ttcQualityBadge.setEnabled(false).
@@ -321,7 +325,72 @@ inline constexpr char kTizenTubeQualityBadgeScript[] = R"JS((function() {
     return null;
   }
 
+  // The last text of the tile's metadata ("12 k vues • il y a 2 jours"), the
+  // badge goes right after it, like YouTube's old "4K" badge.
+  function metadataAnchor(host) {
+    var tile = host.closest && host.closest('ytlr-tile-renderer');
+    if (!tile) return null;
+    var meta = tile.querySelector('ytlr-tile-metadata-renderer');
+    if (!meta) return null;
+    var nodes = meta.querySelectorAll('yt-formatted-string, span');
+    for (var i = nodes.length - 1; i >= 0; i--) {
+      var n = nodes[i];
+      if (n.closest('.' + BADGE_CLASS)) continue;
+      if (n.querySelector('yt-formatted-string, span')) continue;
+      if (/\S/.test(n.textContent || '') && n.offsetWidth) return n;
+    }
+    return null;
+  }
+
+  function inlineBadge(tile, anchor, text) {
+    var b = tile.querySelector('.' + BADGE_CLASS);
+    if (b && b.previousElementSibling !== anchor) {
+      b.remove();
+      b = null;
+    }
+    if (!text) {
+      if (b) b.remove();
+      return;
+    }
+    if (!b) {
+      b = document.createElement('span');
+      b.className = BADGE_CLASS;
+      b.style.whiteSpace = 'nowrap';
+      b.style.pointerEvents = 'none';
+      anchor.insertAdjacentElement('afterend', b);
+    }
+    if (b.__ttcLabel === text) return;
+    b.__ttcLabel = text;
+    while (b.firstChild) b.removeChild(b.firstChild);
+    text.split(' ').forEach(function(part) {
+      // Grey box with light text, like YouTube's former simple badges.
+      var p = document.createElement('span');
+      var s = p.style;
+      s.display = 'inline-block';
+      s.marginLeft = '0.5em';
+      s.padding = '0 0.3em';
+      s.borderRadius = '0.15em';
+      s.background = 'rgba(255, 255, 255, 0.15)';
+      s.color = 'rgba(255, 255, 255, 0.85)';
+      s.fontSize = '0.85em';
+      s.fontWeight = '500';
+      s.lineHeight = '1.35';
+      s.letterSpacing = '0.02em';
+      s.verticalAlign = '0.08em';
+      p.textContent = part;
+      b.appendChild(p);
+    });
+  }
+
   function show(host, text, width) {
+    var anchor = metadataAnchor(host);
+    if (anchor) {
+      var old = badgeOf(host);
+      if (old) old.remove();
+      inlineBadge(host.closest('ytlr-tile-renderer'), anchor, text);
+      return;
+    }
+    // No metadata line (other layouts): bottom left corner of the thumbnail.
     var b = badgeOf(host);
     if (!text) {
       if (b) b.remove();

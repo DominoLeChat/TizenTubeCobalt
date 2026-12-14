@@ -31,6 +31,8 @@ const PLAYER = {
   RECYCLED001: [fmt(3840, 2160, '2160p')],
   BIGHERO0001: [fmt(3840, 2160, '2160p')],
   APPLOADED01: [fmt(3840, 2160, '2160p HDR')],
+  LEANBACK001: [fmt(3840, 2160, '2160p60 HDR')],
+  LEANBACK002: [fmt(1920, 1080, '1080p')],
 };
 
 const tiles = [
@@ -48,6 +50,18 @@ const html = `<!DOCTYPE html><html><head><style>
 ${tiles.map(([kind, id], i) => kind === 'img'
     ? `<div class="tile" id="t${i}"><div class="wrap"><img class="thumb" src="https://i.ytimg.com/vi/${id}/hqdefault.jpg?sqp=x"></div></div>`
     : `<div class="tile" id="t${i}"><div class="thumb" style="background-image: url(&quot;https://i.ytimg.com/vi_webp/${id}/maxresdefault.webp&quot;)"></div></div>`).join('')}
+${['LEANBACK001', 'LEANBACK002'].map((id, i) => `
+<ytlr-tile-renderer class="tile" id="l${i}" style="width: 480px; height: 400px">
+  <ytlr-tile-header-renderer style="display: block; width: 480px; height: 270px">
+    <div><div><ytlr-thumbnail-details style="display: block; width: 480px; height: 270px; background-image: url(&quot;https://i.ytimg.com/vi/${id}/hq720.jpg?sqp=x&amp;rs=y&quot;)"></ytlr-thumbnail-details></div></div>
+    <ytlr-thumbnail-overlay-time-status-renderer><span><yt-formatted-string>17:55</yt-formatted-string></span></ytlr-thumbnail-overlay-time-status-renderer>
+  </ytlr-tile-header-renderer>
+  <ytlr-tile-metadata-renderer style="display: block; color: #aaa; font: 20px Arial">
+    <div><yt-formatted-string>Titre de la vidéo</yt-formatted-string></div>
+    <div><span><yt-formatted-string>Chaîne</yt-formatted-string></span></div>
+    <div><span><yt-formatted-string>12 k vues</yt-formatted-string></span><span> • </span><span><yt-formatted-string>il y a 2 jours</yt-formatted-string></span></div>
+  </ytlr-tile-metadata-renderer>
+</ytlr-tile-renderer>`).join('')}
 <div class="hero" style="background-image: url(https://i.ytimg.com/vi/BIGHERO0001/maxresdefault.jpg)"></div>
 </body></html>`;
 
@@ -102,19 +116,32 @@ ${tiles.map(([kind, id], i) => kind === 'img'
     const out = {};
     document.querySelectorAll('.tile').forEach(t => {
       const b = t.querySelector('.ttc-quality-badge');
-      out[t.id] = b ? b.textContent : '';
+      out[t.id] = !b ? '' : b.children.length ?
+          [...b.children].map(c => c.textContent).join(' ') : b.textContent;
     });
     out.hero = document.querySelector('.hero .ttc-quality-badge') ? 'badge' : '';
     return out;
   });
 
-  await page.waitForFunction(() => window.__ttcQualityBadge.state().requests >= 9, null, { timeout: 15000 });
+  await page.waitForFunction(() => window.__ttcQualityBadge.state().requests >= 11, null, { timeout: 15000 });
   await page.waitForTimeout(1500);
   let b = await badges();
   console.log(b);
   assert.deepStrictEqual(b, {
     t0: '4K', t1: '4K HDR', t2: '', t3: '4K', t4: '4K', t5: '8K', t6: 'HDR',
-    t7: '', t8: '4K', hero: '' });
+    t7: '', t8: '4K', l0: '4K HDR', l1: '', hero: '' });
+
+  // Leanback tiles: in the metadata line, right after the date, not on the
+  // thumbnail.
+  const inline = await page.evaluate(() => {
+    const b = document.querySelector('#l0 .ttc-quality-badge');
+    const date = [...document.querySelectorAll('#l0 yt-formatted-string')].pop();
+    return { inMeta: !!b.closest('ytlr-tile-metadata-renderer'),
+             afterDate: b.previousElementSibling === date.parentElement || b.previousElementSibling === date,
+             onThumb: !!document.querySelector('#l0 ytlr-thumbnail-details .ttc-quality-badge'),
+             sameRow: Math.abs(b.getBoundingClientRect().top - date.getBoundingClientRect().top) < 12 };
+  });
+  assert.deepStrictEqual(inline, { inMeta: true, afterDate: true, onThumb: false, sameRow: true });
   assert(!requested.includes('BIGHERO0001'), 'full screen picture must be skipped');
 
   // Badge placement: inside the thumbnail, bottom left, size from its width.
