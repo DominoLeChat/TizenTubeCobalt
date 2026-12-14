@@ -35,7 +35,8 @@ namespace blink {
 //  2. no tile that carries an age badge ("18+", "Age-restricted"...);
 //  3. no title or channel name containing an adult keyword (several
 //     languages, see ADULT_WORDS);
-//  4. an anonymous player request with Restricted Mode locked on must answer
+//  4. a player request with Restricted Mode locked on (sent with the app's
+//     own identity when known, see tizentube_quality_badge_script.h) must answer
 //     playabilityStatus "OK": age-restricted videos ("LOGIN_REQUIRED"),
 //     flagged or sensitive ones ("CONTENT_CHECK_REQUIRED"), and anything that
 //     Restricted Mode hides are dropped, as is any video whose check failed
@@ -282,12 +283,25 @@ inline constexpr char kTizenTubeLauncherScript[] = R"JS((function() {
     var key = cfg('INNERTUBE_API_KEY');
     var url = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false' +
               (key ? '&key=' + encodeURIComponent(key) : '');
-    return fetch(url, {
-      method: 'POST',
-      credentials: 'omit',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    }).then(function(r) {
+    // Anonymous requests now only get "confirm you're not a bot": when the
+    // quality badge script has seen the app's own request, go through it
+    // (the app's headers and context, Restricted Mode still locked on).
+    var yt = window.__ttcYoutubeRequest;
+    var sent;
+    if (yt && yt.ready()) {
+      var ctxApp = yt.context();
+      ctxApp.user = Object.assign({}, ctxApp.user || {}, { lockedSafetyMode: true });
+      body.context = ctxApp;
+      sent = yt.post('player', body);
+    } else {
+      sent = fetch(url, {
+        method: 'POST',
+        credentials: 'omit',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+    }
+    return sent.then(function(r) {
       if (!r.ok) return null;
       return r.text().then(function(t) { return verdictOf(nativeParse(t), id); });
     }).catch(function() { return null; });

@@ -30,6 +30,7 @@ const PLAYER = {
       transferCharacteristics: 'COLOR_TRANSFER_CHARACTERISTICS_ARIB_STD_B67' } })],
   RECYCLED001: [fmt(3840, 2160, '2160p')],
   BIGHERO0001: [fmt(3840, 2160, '2160p')],
+  APPLOADED01: [fmt(3840, 2160, '2160p HDR')],
 };
 
 const tiles = [
@@ -57,8 +58,16 @@ ${tiles.map(([kind, id], i) => kind === 'img'
   await page.route('https://i.ytimg.com/**', r => r.fulfill({ status: 404, body: '' }));
   await page.route('https://www.youtube.com/youtubei/v1/player**', async r => {
     const body = JSON.parse(r.request().postData());
+    const h = r.request().headers();
     requested.push(body.videoId);
     assert.strictEqual(body.context.client.clientName, 'TVHTML5');
+    if (body.videoId !== 'APPLOADED01') {
+      // Same identity as the app's own request.
+      assert.strictEqual(h['authorization'], 'Bearer test-token');
+      assert.strictEqual(h['x-goog-visitor-id'], 'visitor-1');
+      assert.strictEqual(body.context.client.visitorData, 'visitor-1');
+      assert(!('connection' in h) || h['connection'] !== 'x');
+    }
     if (body.videoId === 'FAILING0001') return r.fulfill({ status: 500, body: '' });
     const formats = PLAYER[body.videoId];
     r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
@@ -68,8 +77,26 @@ ${tiles.map(([kind, id], i) => kind === 'img'
         { mimeType: 'audio/webm; codecs="opus"', bitrate: 160000 }]) } }) });
   });
   await page.route('https://tv.test/', r => r.fulfill({ status: 200, contentType: 'text/html', body: html }));
+  await page.route('https://www.youtube.com/youtubei/v1/browse**', r => r.fulfill({ status: 200, body: '{}' }));
+  // What the app does: a youtubei request with its account headers.
+  const appRequest = () => page.evaluate(() => new Promise(done => {
+    const x = new XMLHttpRequest();
+    x.open('POST', 'https://www.youtube.com/youtubei/v1/browse?prettyPrint=false');
+    x.setRequestHeader('Content-Type', 'application/json');
+    x.setRequestHeader('Authorization', 'Bearer test-token');
+    x.setRequestHeader('X-Goog-Visitor-Id', 'visitor-1');
+    x.setRequestHeader('X-Goog-Request-Time', '1700000000');
+    x.onloadend = done;
+    x.send(JSON.stringify({ context: { client: { clientName: 'TVHTML5',
+        clientVersion: '7.1', visitorData: 'visitor-1' } }, browseId: 'default' }));
+  }));
   await page.goto('https://tv.test/');
   await page.evaluate(js);
+
+  // Nothing is asked before the app has made a request of its own.
+  await page.waitForTimeout(1300);
+  assert.strictEqual(requested.length, 0, 'no anonymous request');
+  await appRequest();
 
   const badges = () => page.evaluate(() => {
     const out = {};
@@ -115,10 +142,28 @@ ${tiles.map(([kind, id], i) => kind === 'img'
   const before = requested.length;
   await page.goto('https://tv.test/');
   await page.evaluate(js);
+  await appRequest();
   await page.waitForTimeout(1500);
   b = await badges();
   assert.strictEqual(b.t1, '4K HDR');
   assert.deepStrictEqual(requested.slice(before), ['FAILING0001']);
+
+  // Player answers fetched by the app itself are reused: no request of ours.
+  const n0 = requested.length;
+  await page.evaluate(() => fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+    method: 'POST', body: JSON.stringify({ context: { client: { clientName: 'TVHTML5' } },
+                                           videoId: 'APPLOADED01' }) }).then(r => r.text()));
+  await page.evaluate(() => {
+    const t = document.createElement('div');
+    t.className = 'tile'; t.id = 'tapp';
+    t.innerHTML = '<div class="thumb" style="background-image: url(https://i.ytimg.com/vi/APPLOADED01/hq720.jpg)"></div>';
+    document.body.appendChild(t);
+  });
+  await page.waitForTimeout(1300);
+  b = await badges();
+  assert.strictEqual(b.tapp, '4K HDR');
+  assert.deepStrictEqual(requested.slice(n0), ['APPLOADED01'], 'only the app asked');
+  assert.strictEqual((await page.evaluate(() => window.__ttcQualityBadge.state())).learned, 1);
 
   // Turned off from the configuration.
   await page.evaluate(() => window.__ttcQualityBadge.setEnabled(false));

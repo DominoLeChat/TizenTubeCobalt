@@ -23,8 +23,9 @@ namespace blink {
 // YouTube's TV pages no longer say which videos exist in 4K, so the script
 // asks: every second it looks for the thumbnails on screen (an <img> or an
 // inline background-image from i.ytimg.com/vi/<id>/, or a DeArrow thumbnail),
-// and for each video it doesn't know yet it makes an anonymous player request
-// and reads the formats on offer:
+// and for each video it doesn't know yet it makes a player request, with the
+// headers and context of the app's own latest youtubei request (an anonymous
+// request only gets "confirm you're not a bot"), and reads the formats:
 //   - "8K" when a format reaches 4320p, "4K" when one reaches 2160p (the
 //     quality label, or 3840 pixels on the long side);
 //   - "HDR" when a format is HDR (PQ or HLG).
@@ -32,6 +33,8 @@ namespace blink {
 // days, since a new upload gets its 4K formats once YouTube has processed
 // them). At most 2 requests run at a time, 1 while a video plays, and the
 // script backs off after repeated failures (network trouble, bot check).
+// Player answers that the app fetches itself (previews, playback) are read
+// too, at no cost.
 //
 // Turned off with the configuration key "ttcQualityBadge" = false in
 // localStorage "ytaf-configuration" (the TizenTube userscript's settings), or
@@ -63,7 +66,8 @@ inline constexpr char kTizenTubeQualityBadgeScript[] = R"JS((function() {
   var cache = loadCache();
   var queue = [], queued = {}, inflight = {}, retryAt = {};
   var running = 0, fails = 0, pausedUntil = 0, saveTimer = 0;
-  var stats = { requests: 0, failures: 0 };
+  var stats = { requests: 0, failures: 0, learned: 0 };
+  var ownFetch = window.fetch;
 
   // ---------------------------------------------------------------------
   // Settings and cache.
@@ -154,31 +158,74 @@ inline constexpr char kTizenTubeQualityBadgeScript[] = R"JS((function() {
     return q;
   }
 
-  function request(id) {
+  // The app's own InnerTube identity: an anonymous player request only gets
+  // "confirm you're not a bot", so ours copy the headers (account token,
+  // visitor id, client version...) and the context of the app's latest
+  // youtubei request. Nothing is stored: they live in this page only and go
+  // to www.youtube.com only.
+  var app = { headers: null, context: null, at: 0 };
+  var HEADER_RE = /^(authorization|x-goog-|x-youtube-)/i;
+  function noteAppRequest(url, headers, body) {
+    if (typeof url !== 'string' || url.indexOf('/youtubei/v1/') < 0) return;
+    var h = {}, n = 0;
+    Object.keys(headers || {}).forEach(function(k) {
+      if (HEADER_RE.test(k)) { h[k] = headers[k]; n++; }
+    });
+    if (!n) return;
+    app.headers = h;
+    app.at = Date.now();
+    if (typeof body === 'string' && body.indexOf('"context"') >= 0) {
+      try {
+        var b = nativeParse(body);
+        if (b && b.context && b.context.client) app.context = b.context;
+      } catch (e) {}
+    }
+  }
+  function appHeaders() {
+    var h = { 'Content-Type': 'application/json' };
+    Object.keys(app.headers || {}).forEach(function(k) {
+      var v = app.headers[k];
+      // A timestamp, in seconds or milliseconds like the original.
+      if (/^x-goog-request-time$/i.test(k) && /^\d+$/.test(v)) {
+        v = String(v.length <= 10 ? Math.floor(Date.now() / 1000) : Date.now());
+      }
+      h[k] = v;
+    });
+    return h;
+  }
+  function appContext() {
+    if (app.context) return nativeParse(nativeStringify(app.context));
     var ctx = cfg('INNERTUBE_CONTEXT');
-    var c = (ctx && ctx.client) || {};
+    return ctx ? nativeParse(nativeStringify(ctx)) : { client: {
+      clientName: 'TVHTML5',
+      clientVersion: cfg('INNERTUBE_CLIENT_VERSION') || '7.20251201.08.00',
+      hl: 'fr', gl: 'FR' } };
+  }
+  function appReady() { return !!app.headers; }
+
+  // POSTs to /youtubei/v1/<endpoint> as the app would. Shared with the
+  // launcher script (window.__ttcYoutubeRequest).
+  function youtubei(endpoint, body) {
+    var key = cfg('INNERTUBE_API_KEY');
+    var url = 'https://www.youtube.com/youtubei/v1/' + endpoint + '?prettyPrint=false' +
+              (key ? '&key=' + encodeURIComponent(key) : '');
+    return ownFetch.call(window, url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: appHeaders(),
+      body: nativeStringify(body)
+    });
+  }
+
+  function request(id) {
     var body = {
-      context: { client: {
-        clientName: c.clientName || 'TVHTML5',
-        clientVersion: c.clientVersion || cfg('INNERTUBE_CLIENT_VERSION') ||
-            '7.20251201.08.00',
-        hl: c.hl || 'fr',
-        gl: c.gl || 'FR'
-      } },
+      context: appContext(),
       videoId: id,
       racyCheckOk: true,
       contentCheckOk: true
     };
-    var key = cfg('INNERTUBE_API_KEY');
-    var url = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false' +
-              (key ? '&key=' + encodeURIComponent(key) : '');
     stats.requests++;
-    return fetch(url, {
-      method: 'POST',
-      credentials: 'omit',
-      headers: { 'Content-Type': 'application/json' },
-      body: nativeStringify(body)
-    }).then(function(r) {
+    return youtubei('player', body).then(function(r) {
       if (!r.ok) return null;
       return r.text().then(function(t) { return qualityOf(nativeParse(t), id); });
     }).catch(function() { return null; });
@@ -191,6 +238,7 @@ inline constexpr char kTizenTubeQualityBadgeScript[] = R"JS((function() {
 
   function pump() {
     var limit = playing() ? 1 : 2;
+    if (!appReady()) return;
     while (running < limit && queue.length && Date.now() >= pausedUntil) {
       var id = queue.pop();  // most recently seen first
       delete queued[id];
@@ -338,9 +386,88 @@ inline constexpr char kTizenTubeQualityBadgeScript[] = R"JS((function() {
     pump();
   }
 
+  // ---------------------------------------------------------------------
+  // The app's own player requests (previews, playback): their answers are
+  // read for free, without any request of ours.
+  function learn(text) {
+    var resp;
+    try { resp = typeof text === 'string' ? nativeParse(text) : text; } catch (e) { return; }
+    var id = resp && resp.videoDetails && resp.videoDetails.videoId;
+    if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id)) return;
+    var q = qualityOf(resp, id);
+    if (q === null || q === undefined) return;
+    stats.learned++;
+    cache[id] = [q, Date.now()];
+    saveSoon();
+  }
+  function isPlayerUrl(url) {
+    return typeof url === 'string' && url.indexOf('/youtubei/v1/player') >= 0;
+  }
+  try {
+    var XHR = window.XMLHttpRequest && window.XMLHttpRequest.prototype;
+    if (XHR) {
+      var origOpen = XHR.open, origSetHeader = XHR.setRequestHeader, origSend = XHR.send;
+      XHR.setRequestHeader = function(k, v) {
+        if (this.__ttcYtUrl) this.__ttcYtHeaders[k] = v;
+        return origSetHeader.apply(this, arguments);
+      };
+      XHR.send = function(body) {
+        if (this.__ttcYtUrl) {
+          try { noteAppRequest(this.__ttcYtUrl, this.__ttcYtHeaders, body); } catch (e) {}
+        }
+        return origSend.apply(this, arguments);
+      };
+      XHR.open = function(method, url) {
+        url = String(url);
+        this.__ttcYtUrl = url.indexOf('/youtubei/v1/') >= 0 ? url : '';
+        this.__ttcYtHeaders = {};
+        if (isPlayerUrl(url) && !this.__ttcQualityHooked) {
+          this.__ttcQualityHooked = true;
+          var xhr = this;
+          xhr.addEventListener('load', function() {
+            try {
+              if (xhr.status !== 200) return;
+              if (xhr.responseType === 'json') learn(xhr.response);
+              else if (!xhr.responseType || xhr.responseType === 'text') learn(xhr.responseText);
+            } catch (e) {}
+          });
+        }
+        return origOpen.apply(this, arguments);
+      };
+    }
+  } catch (e) {}
+  try {
+    var origFetch = window.fetch;
+    if (origFetch) {
+      window.fetch = function(input, init) {
+        var p = origFetch.apply(this, arguments);
+        try {
+          var url = typeof input === 'string' ? input : (input && input.url) || '';
+          if (url.indexOf('/youtubei/v1/') >= 0 && init && init.headers) {
+            var hs = {};
+            if (typeof Headers !== 'undefined' && init.headers instanceof Headers) {
+              init.headers.forEach(function(v, k) { hs[k] = v; });
+            } else {
+              Object.keys(init.headers).forEach(function(k) { hs[k] = init.headers[k]; });
+            }
+            noteAppRequest(url, hs, init.body);
+          }
+          if (isPlayerUrl(url)) {
+            p.then(function(r) {
+              if (r && r.ok) r.clone().text().then(learn, function() {});
+            }, function() {});
+          }
+        } catch (e) {}
+        return p;
+      };
+    }
+  } catch (e) {}
+
   setInterval(function() {
     try { scan(); } catch (e) {}
   }, SCAN_MS);
+
+  window.__ttcYoutubeRequest = { ready: appReady, post: youtubei, context: appContext };
 
   window.__ttcQualityBadge = {
     setEnabled: setEnabled,
@@ -350,7 +477,9 @@ inline constexpr char kTizenTubeQualityBadgeScript[] = R"JS((function() {
       return { enabled: enabled(), cached: Object.keys(cache).length, uhd: hits,
                queued: queue.length, running: running,
                pausedUntil: pausedUntil ? new Date(pausedUntil).toISOString() : null,
-               requests: stats.requests, failures: stats.failures };
+               requests: stats.requests, failures: stats.failures,
+               learned: stats.learned,
+               appIdentity: app.at ? new Date(app.at).toISOString() : null };
     },
     clearCache: function() {
       cache = {};
