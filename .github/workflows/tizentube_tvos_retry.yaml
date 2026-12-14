@@ -1,0 +1,62 @@
+# Re-runs a TizenTube tvOS build when GitHub could not find a macOS runner for
+# one of its stages ("The job was not acquired by Runner of type hosted even
+# after multiple attempts"). Such a job never starts, so the run fails without
+# anything being wrong with the code; re-running the failed jobs resumes from
+# the last finished stage (its out/ directory is kept as an artifact).
+#
+# Real failures (a job that ran and failed) are left alone. A run is retried
+# at most MAX_ATTEMPTS times in all.
+#
+# workflow_run events only use the version of this file on the default branch.
+name: TizenTube tvOS retry
+
+on:
+  workflow_run:
+    workflows: [TizenTube tvOS]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_repository.id == github.event.workflow_run.repository.id
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-run jobs that never got a runner
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          MAX_ATTEMPTS: '12'
+        run: |
+          set -euo pipefail
+          R="repos/${GITHUB_REPOSITORY}"
+          if (( ATTEMPT >= MAX_ATTEMPTS )); then
+            echo "::warning::Run ${RUN_ID} already had ${ATTEMPT} attempts: not retrying."
+            exit 0
+          fi
+          # Failed or cancelled jobs of the latest attempt.
+          bad=$(gh api "${R}/actions/runs/${RUN_ID}/attempts/${ATTEMPT}/jobs?per_page=100" \
+                  --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled")
+                        | "\(.id) \(.steps | length)"')
+          if [[ -z "${bad}" ]]; then
+            echo "No failed job: nothing to do."
+            exit 0
+          fi
+          while read -r job steps; do
+            msgs=$(gh api "${R}/check-runs/${job}/annotations" --jq '.[].message' 2>/dev/null || true)
+            if [[ "${steps}" != "0" ]] || ! grep -q 'not acquired' <<<"${msgs}"; then
+              echo "Job ${job} ran and failed (or failed for another reason): not retrying."
+              exit 0
+            fi
+            echo "Job ${job} never got a macOS runner."
+          done <<<"${bad}"
+          # Give GitHub a moment before asking for a runner again.
+          sleep 120
+          gh api -X POST "${R}/actions/runs/${RUN_ID}/rerun-failed-jobs"
+          echo "Re-ran the failed jobs of run ${RUN_ID} (attempt $(( ATTEMPT + 1 )))."
