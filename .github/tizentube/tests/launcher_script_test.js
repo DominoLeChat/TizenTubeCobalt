@@ -196,6 +196,47 @@ setTimeout(() => {
     assert.strictEqual(sent, null);
     page.__ttcLauncher.clear();
     same(sent.items, []);
-    console.log('launcher_script_test: OK');
+    viaAppIdentity();
   }, 4300);
 }, 4300);
+
+// With the quality badge script's bridge (the app's own identity), checks go
+// through it, with the app's context and Restricted Mode still locked on.
+function viaAppIdentity() {
+  delete storage['tizentube.launcher.verdicts'];
+  const bridged = [];
+  const page2 = Object.assign({}, sandbox);
+  page2.fetch = function(url, init) {
+    if (url.indexOf('/youtubei/v1/browse') >= 0) {
+      return Promise.resolve({ ok: true, clone() { return { text: () => Promise.resolve(JSON.stringify(home)) }; } });
+    }
+    return sandbox.fetch(url, init);
+  };
+  page2.__ttcYoutubeRequest = {
+    ready: () => true,
+    context: () => ({ client: { clientName: 'TVHTML5', clientVersion: '7.1', visitorData: 'v1' },
+                      user: { onBehalfOfUser: 'x' } }),
+    post(endpoint, body) {
+      assert.strictEqual(endpoint, 'player');
+      bridged.push(body);
+      const r = player[body.videoId] || { playabilityStatus: { status: 'ERROR' } };
+      return Promise.resolve({ ok: true, text: () => Promise.resolve(JSON.stringify(r)) });
+    }
+  };
+  page2.window = page2;
+  delete page2.__ttcLauncher;
+  vm.createContext(page2);
+  vm.runInContext(js, page2);
+  sent = null;
+  const before = playerCalls.length;
+  page2.fetch('https://www.youtube.com/youtubei/v1/browse', { method: 'POST', body: '{"browseId":"default"}' });
+  setTimeout(() => {
+    assert(bridged.length > 0, 'bridge not used');
+    assert.strictEqual(playerCalls.length, before, 'no anonymous request');
+    assert(bridged.every(b => b.context.user.lockedSafetyMode === true &&
+                              b.context.user.onBehalfOfUser === 'x' &&
+                              b.context.client.visitorData === 'v1'));
+    same(sent.items.map(i => i.id), ['AAAAAAAAAA1', 'AAAAAAAAAA6', 'BBBBBBBBBB1']);
+    console.log('launcher_script_test: OK');
+  }, 4300);
+}

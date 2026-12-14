@@ -33,6 +33,7 @@ on:
       - 'cobalt/browser/tizentube_launcher/**'
       - 'cobalt/shell/app/ios/**'
       - 'third_party/blink/renderer/core/dom/tizentube_launcher_script.h'
+      - 'third_party/blink/renderer/core/dom/tizentube_quality_badge_script.h'
       - 'third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/**'
   pull_request:
     branches:
@@ -53,6 +54,7 @@ on:
       - 'cobalt/browser/tizentube_launcher/**'
       - 'cobalt/shell/app/ios/**'
       - 'third_party/blink/renderer/core/dom/tizentube_launcher_script.h'
+      - 'third_party/blink/renderer/core/dom/tizentube_quality_badge_script.h'
       - 'third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/**'
   workflow_dispatch:
     inputs:

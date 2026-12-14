@@ -186,6 +186,7 @@
 #include "third_party/blink/renderer/core/dom/tizentube_bundled_userscript.h"
 #include "third_party/blink/renderer/core/dom/tizentube_debug_overlay_script.h"
 #include "third_party/blink/renderer/core/dom/tizentube_launcher_script.h"
+#include "third_party/blink/renderer/core/dom/tizentube_quality_badge_script.h"
 #include "third_party/blink/renderer/core/dom/transform_source.h"
 #include "third_party/blink/renderer/core/dom/tree_walker.h"
 #include "third_party/blink/renderer/core/dom/visited_link_state.h"
@@ -4087,6 +4088,10 @@ void Document::ImplicitClose() {
         // home screen channel on Android TV), filtered for adult content.
         ClassicScript::CreateUnspecifiedScript(
             String::FromUTF8(kTizenTubeLauncherScript))
+            ->RunScript(window);
+        // "4K" / "HDR" badges on video thumbnails.
+        ClassicScript::CreateUnspecifiedScript(
+            String::FromUTF8(kTizenTubeQualityBadgeScript))
             ->RunScript(window);
       }
 
