@@ -1,7 +1,8 @@
 # Builds TizenTube for Apple TV (tvOS, unsigned) on GitHub-hosted macOS
 # runners. The build is split into chained stages of ~6 hours (the per-job
 # limit); each stage resumes from the previous one's out/ directory, and a
-# finished build is cached so the next one only recompiles what changed.
+# finished build is cached (90 days) so the next one only recompiles what
+# changed.
 #
 # The result (artifact "tizentube-tvos-unsigned") must be signed and installed
 # from a Mac with .github/tizentube/tvos/installer-apple-tv.sh: a free Apple

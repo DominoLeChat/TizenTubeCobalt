@@ -131,6 +131,8 @@ runs:
         name: tt-cache-${{ inputs.platform }}-${{ inputs.build_type }}-${{ inputs.ref_sha }}
         path: ${{ env.TT_ROOT }}/cache/out.tar.zst
         compression-level: 0
-        retention-days: 30
+        # Kept as long as GitHub allows (90 days by default), so a build made
+        # after a long pause still only recompiles what changed.
+        retention-days: 90
         overwrite: true
         if-no-files-found: ignore
