@@ -81,4 +81,28 @@ public class ReleaseVersionsTest {
     assertEquals(-1, ReleaseVersions.pickAsset(only64, false));
     assertEquals(-1, ReleaseVersions.pickAsset(Collections.<String>emptyList(), true));
   }
+
+  @Test
+  public void pickAssetPrefersTheUniversalApk() {
+    // Releases since v2.2.0: the universal APK and its copies for the v2.1.x updaters.
+    List<String> assets =
+        Arrays.asList(
+            "TizenTubeCobalt-v2.2.0-arm.apk",
+            "TizenTubeCobalt-v2.2.0-arm64.apk",
+            "TizenTubeCobalt-v2.2.0.apk",
+            "TizenTube-Cobalt-tvOS.ipa");
+    assertEquals(2, ReleaseVersions.pickAsset(assets, true));
+    assertEquals(2, ReleaseVersions.pickAsset(assets, false));
+
+    List<String> universalOnly =
+        Arrays.asList("TizenTube-Cobalt-tvOS.ipa", "TizenTubeCobalt-v2.3.0.apk");
+    assertEquals(1, ReleaseVersions.pickAsset(universalOnly, true));
+    assertEquals(1, ReleaseVersions.pickAsset(universalOnly, false));
+
+    assertTrue(ReleaseVersions.isUniversalApk("TizenTubeCobalt-v2.2.0.apk"));
+    assertFalse(ReleaseVersions.isUniversalApk("TizenTubeCobalt-v2.2.0-arm.apk"));
+    assertFalse(ReleaseVersions.isUniversalApk("TizenTubeCobalt-v2.2.0-ARM64.apk"));
+    assertFalse(ReleaseVersions.isUniversalApk("TizenTube-Cobalt-tvOS.ipa"));
+    assertFalse(ReleaseVersions.isUniversalApk(null));
+  }
 }

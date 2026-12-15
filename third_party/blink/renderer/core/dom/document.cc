@@ -187,6 +187,7 @@
 #include "third_party/blink/renderer/core/dom/tizentube_debug_overlay_script.h"
 #include "third_party/blink/renderer/core/dom/tizentube_launcher_script.h"
 #include "third_party/blink/renderer/core/dom/tizentube_quality_badge_script.h"
+#include "third_party/blink/renderer/core/dom/tizentube_update_notice_script.h"
 #include "third_party/blink/renderer/core/dom/transform_source.h"
 #include "third_party/blink/renderer/core/dom/tree_walker.h"
 #include "third_party/blink/renderer/core/dom/visited_link_state.h"
@@ -4093,6 +4094,13 @@ void Document::ImplicitClose() {
         ClassicScript::CreateUnspecifiedScript(
             String::FromUTF8(kTizenTubeQualityBadgeScript))
             ->RunScript(window);
+#if BUILDFLAG(IS_IOS_TVOS)
+        // "New version available" notice: the Apple TV app cannot install
+        // updates itself (they are sideloaded).
+        ClassicScript::CreateUnspecifiedScript(
+            String::FromUTF8(kTizenTubeUpdateNoticeScript))
+            ->RunScript(window);
+#endif  // BUILDFLAG(IS_IOS_TVOS)
       }
 
       // Glue between the userscript's built-in updater, which queries
@@ -4103,7 +4111,14 @@ void Document::ImplicitClose() {
       //   "update available" menu is shown only once the APK is on the device
       //   and its "Update now" button installs it at once. Until then the
       //   query starts a background check and reports the running version as
-      //   the latest one, which also covers a fork with no release yet.
+      //   the latest one, which also covers a fork with no release yet;
+      // - the userscript looks for an asset named "...arm64.apk" or
+      //   "...arm.apk": releases since v2.2.0 have one universal APK, so the
+      //   answer gets those names for it if the release has no such copies;
+      // - on Apple TV, where the app cannot install anything, the userscript
+      //   always hears that it is up to date and the update notice
+      //   (tizentube_update_notice_script.h) tells the user about a new
+      //   version instead.
       // Must run before the userscript.
       static constexpr char kTizenTubeUpstreamRepo[] = "reisxd/TizenTubeCobalt";
       static constexpr char kTizenTubeReleaseRepo[] = "DominoLeChat/TizenTubeCobalt";
@@ -4141,6 +4156,32 @@ void Document::ImplicitClose() {
       })
     }), {status: 200, headers: {'Content-Type': 'application/json'}});
   };
+  // The universal APK (TizenTubeCobalt-vX.Y.Z.apk) also under the names
+  // the userscript looks for.
+  const withArchAssets = function(response) {
+    return response.json().then(function(release) {
+      const assets = Array.isArray(release.assets) ? release.assets : [];
+      const universal = assets.find(function(asset) {
+        return /\.apk$/i.test(asset.name || '') &&
+            !/-(arm|arm64|x86|x86_64)\.apk$/i.test(asset.name || '');
+      });
+      if (universal) {
+        ['arm64.apk', 'arm.apk'].forEach(function(name) {
+          if (!assets.some(function(asset) {
+                return (asset.name || '').indexOf(name) !== -1;
+              })) {
+            assets.push({
+              name: universal.name.replace(/\.apk$/i, '-' + name),
+              browser_download_url: universal.browser_download_url
+            });
+          }
+        });
+      }
+      release.assets = assets;
+      return new Response(JSON.stringify(release),
+          {status: 200, headers: {'Content-Type': 'application/json'}});
+    });
+  };
   window.fetch = function(input, init) {
     if (typeof input !== 'string' || input.indexOf(from) === -1) {
       return originalFetch.call(this, input, init);
@@ -4149,13 +4190,18 @@ void Document::ImplicitClose() {
     if (input.indexOf('/releases/latest') === -1) {
       return originalFetch.call(this, input, init);
     }
+    if (window.__ttcUpdateNotice) {
+      // Apple TV: no install from the app, see above.
+      window.__ttcUpdateNotice.check();
+      return Promise.resolve(upToDate());
+    }
     if (!updater('tizentube-updater:ready')) {
       updater('tizentube-updater:check');
       return Promise.resolve(upToDate());
     }
     return originalFetch.call(this, input, init).then(function(response) {
-      return response.ok ? response : upToDate();
-    }, function() {
+      return response.ok ? withArchAssets(response) : upToDate();
+    }).catch(function() {
       return upToDate();
     });
   };

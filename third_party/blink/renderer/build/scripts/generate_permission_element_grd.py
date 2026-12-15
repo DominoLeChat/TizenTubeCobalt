@@ -220,7 +220,11 @@ def main(argv):
     input_base_dir_position = argv.index('--input_base_dir')
     input_base_dir = argv[input_base_dir_position + 1]
     id_map, orderings = get_message_id_map_and_orderings(input_base_dir)
-    translated_files = list(
+    # Sorted: glob() follows the directory order of the file system, which
+    # gave the generated strings different resource IDs from one build machine
+    # to another (TizenTube: the 32-bit and 64-bit builds must share one
+    # cobalt_shell.pak in the universal APK).
+    translated_files = sorted(
         glob.glob(input_base_dir +
                   "translations/permission_element_strings_*"))
     generate_grd_file(id_map, translated_files,

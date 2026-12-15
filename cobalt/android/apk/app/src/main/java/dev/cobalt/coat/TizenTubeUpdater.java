@@ -55,7 +55,8 @@ import org.json.JSONObject;
  *
  * <p>Some time after startup (never during it), and then every few hours while the app runs, it
  * asks GitHub for the latest release of {@link #RELEASE_REPO}. When that release is newer than
- * the installed version, it downloads the APK of the installed architecture in the background,
+ * the installed version, it downloads its universal APK (32 and 64-bit, see {@link
+ * ReleaseVersions#pickAsset}) in the background,
  * checks it (size, package name, version code) and then offers it in a dialog with an "Install"
  * button, which opens the system package installer directly: no adb and no waiting.
  *
@@ -305,14 +306,19 @@ public final class TizenTubeUpdater {
       boolean is64Bit = Process.is64Bit();
       int index = ReleaseVersions.pickAsset(names, is64Bit);
       if (index < 0) {
-        Log.w(TAG, "Release " + tag + " has no " + (is64Bit ? "arm64" : "arm") + " APK");
+        Log.w(TAG, "Release " + tag + " has no APK for " + (is64Bit ? "arm64" : "arm"));
         return;
       }
       JSONObject asset = assets.getJSONObject(index);
       String url = asset.getString("browser_download_url");
       long size = asset.optLong("size", -1);
+      // The universal APK (32 and 64-bit) since v2.2.0, one APK per architecture before.
+      String flavor =
+          ReleaseVersions.isUniversalApk(asset.optString("name", ""))
+              ? "universal"
+              : (is64Bit ? "arm64" : "arm");
 
-      File apk = download(url, size, version, is64Bit);
+      File apk = download(url, size, version, flavor);
       if (apk == null) {
         return;
       }
@@ -340,12 +346,12 @@ public final class TizenTubeUpdater {
   }
 
   @Nullable
-  private File download(String url, long expectedSize, String version, boolean is64Bit)
+  private File download(String url, long expectedSize, String version, String flavor)
       throws IOException {
     if (!mUpdateDir.isDirectory() && !mUpdateDir.mkdirs()) {
       throw new IOException("Cannot create " + mUpdateDir);
     }
-    String name = "TizenTubeCobalt-v" + version + "-" + (is64Bit ? "arm64" : "arm") + ".apk";
+    String name = "TizenTubeCobalt-v" + version + "-" + flavor + ".apk";
     File target = new File(mUpdateDir, name);
     File partial = new File(mUpdateDir, name + ".part");
     partial.delete();
@@ -415,7 +421,7 @@ public final class TizenTubeUpdater {
 
   @Nullable
   private static String versionFromFileName(String name) {
-    // TizenTubeCobalt-vX.Y.Z-arm.apk
+    // TizenTubeCobalt-vX.Y.Z-universal.apk (or -arm.apk / -arm64.apk)
     int start = name.indexOf("-v");
     int end = name.indexOf('-', start + 2);
     if (start < 0 || end < 0) {

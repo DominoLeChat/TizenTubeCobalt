@@ -2,17 +2,9 @@ import("//build/config/android/config.gni")
 import("//build/config/android/rules.gni")
 import("//cobalt/android/manifest.gni")
 import("//cobalt/build/configs/cobalt.gni")
+import("//cobalt/build/tizentube_version.gni")
 import("//third_party/icu/config.gni")
 import("//third_party/jni_zero/jni_zero.gni")
-
-declare_args() {
-  # TizenTube app version. The in-app updater compares the latest GitHub
-  # release tag (without the leading "v") with version_name, so release builds
-  # set these from the tag (see .github/workflows/tizentube_apk.yaml).
-  # version_code must grow with every release for Android to accept the update.
-  tizentube_version_name = "2.1.1"
-  tizentube_version_code = "20101"
-}
 
 java_cpp_template("cobalt_build_info_srcjar") {
   sources = [ "apk/app/src/main/java/dev/cobalt/coat/CobaltBuildInfo.tmpl" ]
