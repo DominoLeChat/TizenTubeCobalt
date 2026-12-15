@@ -62,17 +62,21 @@ else
   exit 1
 fi
 
+# SHA-256 of the signing certificate(s), as apksigner prints them (the label
+# of the line changes between build tools versions).
 cert() {
-  "${BUILD_TOOLS}/apksigner" verify --print-certs "$1" \
-    | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
+  "${BUILD_TOOLS}/apksigner" verify --print-certs "$1" 2>/dev/null \
+    | grep -i 'certificate SHA-256 digest:' | sed 's/.*: *//' | sort -u
 }
 if [[ "${same_key}" == "true" ]]; then
   # Android only installs an update signed with the key of the installed app.
-  if [[ "$(cert "${OUT}")" != "$(cert "${APK64}")" ]]; then
-    echo "::error::The universal APK is not signed with the key of the 64-bit APK."
+  universal_cert="$(cert "${OUT}")"
+  base_cert="$(cert "${APK64}")"
+  if [[ -z "${universal_cert}" || "${universal_cert}" != "${base_cert}" ]]; then
+    echo "::error::The universal APK is not signed with the key of the 64-bit APK ('${universal_cert}' vs '${base_cert}')."
     exit 1
   fi
-  echo "Signed with the release key: $(cert "${OUT}")"
+  echo "Signed with the release key: ${universal_cert}"
 fi
 
 # The two architectures must be inside.
