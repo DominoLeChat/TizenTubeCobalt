@@ -13,6 +13,9 @@
 > - 🔊 **Sound enhancement**: 10-band equalizer with presets, bass modes, dynamics, crossfeed and treble restoration, from the player's settings.
 > - 🎞️ **Better playback**: hardware VP9 preferred over software AV1, best AAC/Opus audio stream, and the right frame rate switch on "seamless only" TVs.
 > - 🐞 **Debug overlay**: codec, decoder, bitrates, dropped frames, picture/sound sync, audio chain, CPU, temperature and memory, from the player's settings.
+> - 🏷️ **4K / 8K / HDR badges** on video thumbnails, next to the views and date.
+> - 🏠 **Recommendations on the home screen**: a "TizenTube" channel on Android TV and the Top Shelf on Apple TV, with age-restricted videos filtered out.
+> - 🍏 **Apple TV app** (tvOS 26.2 or later): hardware VP9 up to 4K60 HDR10, with TizenTube built in.
 
 **TizenTube Cobalt** is an app based on [Cobalt](https://cobalt.dev) that enhances your favourite streaming website viewing experience by removing ads, adding [SponsorBlock](https://sponsor.ajay.app/) support, and providing useful features like video speed control.
 
@@ -48,9 +51,19 @@ Get the latest release for your platform:
 
 ## ❓ How to Install
 
-1. Download the latest release from the link above: `-arm.apk` for 32-bit devices (such as the 2019 SHIELD TV), `-arm64.apk` for 64-bit ones.
-2. Sideload or install the app on your device (using a file manager, ADB, or platform-specific method).
+### Android TV
+
+1. Download the latest release from the link above: `-arm.apk` for 32-bit devices (such as the 2019 SHIELD TV), `-arm64.apk` for 64-bit ones. If unsure, take `-arm.apk`: it runs everywhere.
+2. Sideload or install the app on your device (using a file manager, the *Downloader* app or ADB).
 3. Open the app and enjoy an enhanced streaming experience! Later versions are downloaded in the background and offered in one click.
+
+### Apple TV
+
+1. Download `TizenTube-Cobalt-tvOS.ipa` from the latest release.
+2. Install it with a sideloading tool that signs it with your Apple account, such as ATVLoadly or Sideloadly. With a free account, the app must be re-signed every 7 days.
+3. From a Mac with Xcode, `.github/tizentube/tvos/compiler-sur-mac.sh` builds the app and `.github/tizentube/tvos/installer-apple-tv.sh` signs and installs it.
+
+There is no in-app updater on Apple TV: install new versions the same way.
 
 ## 🌐 Community & Support
 
