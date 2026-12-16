@@ -30,6 +30,7 @@ const PLAYER = {
       transferCharacteristics: 'COLOR_TRANSFER_CHARACTERISTICS_ARIB_STD_B67' } })],
   RECYCLED001: [fmt(3840, 2160, '2160p')],
   BIGHERO0001: [fmt(3840, 2160, '2160p')],
+  UPNEXTUHD01: [fmt(3840, 2160, '2160p')],
   APPLOADED01: [fmt(3840, 2160, '2160p HDR')],
   LEANBACK001: [fmt(3840, 2160, '2160p60 HDR')],
   LEANBACK002: [fmt(1920, 1080, '1080p')],
@@ -63,6 +64,9 @@ ${['LEANBACK001', 'LEANBACK002'].map((id, i) => `
   </ytlr-tile-metadata-renderer>
 </ytlr-tile-renderer>`).join('')}
 <div class="hero" style="background-image: url(https://i.ytimg.com/vi/BIGHERO0001/maxresdefault.jpg)"></div>
+<ytlr-up-next-hero id="upnext" style="position: absolute; top: 0; right: 0; display: block; width: 860px; height: 480px">
+  <div><ytlr-thumbnail-details style="display: block; width: 860px; height: 480px; background-image: url(&quot;https://i.ytimg.com/vi/UPNEXTUHD01/maxresdefault.jpg&quot;)"></ytlr-thumbnail-details></div>
+</ytlr-up-next-hero>
 </body></html>`;
 
 (async () => {
@@ -75,7 +79,7 @@ ${['LEANBACK001', 'LEANBACK002'].map((id, i) => `
     const h = r.request().headers();
     requested.push(body.videoId);
     assert.strictEqual(body.context.client.clientName, 'TVHTML5');
-    if (body.videoId !== 'APPLOADED01') {
+    if (body.videoId !== 'APPLOADED01' && body.videoId !== 'UPNEXTUHD01') {
       // Same identity as the app's own request.
       assert.strictEqual(h['authorization'], 'Bearer test-token');
       assert.strictEqual(h['x-goog-visitor-id'], 'visitor-1');
@@ -120,6 +124,7 @@ ${['LEANBACK001', 'LEANBACK002'].map((id, i) => `
           [...b.children].map(c => c.textContent).join(' ') : b.textContent;
     });
     out.hero = document.querySelector('.hero .ttc-quality-badge') ? 'badge' : '';
+    out.upnext = document.querySelector('#upnext .ttc-quality-badge') ? 'badge' : '';
     return out;
   });
 
@@ -129,7 +134,7 @@ ${['LEANBACK001', 'LEANBACK002'].map((id, i) => `
   console.log(b);
   assert.deepStrictEqual(b, {
     t0: '4K', t1: '4K HDR', t2: '', t3: '4K', t4: '4K', t5: '8K', t6: 'HDR',
-    t7: '', t8: '4K', l0: '4K HDR', l1: '', hero: '' });
+    t7: '', t8: '4K', l0: '4K HDR', l1: '', hero: '', upnext: '' });
 
   // Leanback tiles: in the metadata line, right after the date, not on the
   // thumbnail.
@@ -143,6 +148,9 @@ ${['LEANBACK001', 'LEANBACK002'].map((id, i) => `
   });
   assert.deepStrictEqual(inline, { inMeta: true, afterDate: true, onThumb: false, sameRow: true });
   assert(!requested.includes('BIGHERO0001'), 'full screen picture must be skipped');
+  // The "up next" picture at the end of a video (not a tile): no badge, even
+  // once the video is known (the app's own player answer for it).
+  assert(!requested.includes('UPNEXTUHD01'), 'up next picture must be skipped');
 
   // Badge placement: inside the thumbnail, bottom left, size from its width.
   const box = await page.evaluate(() => {
@@ -191,6 +199,15 @@ ${['LEANBACK001', 'LEANBACK002'].map((id, i) => `
   assert.strictEqual(b.tapp, '4K HDR');
   assert.deepStrictEqual(requested.slice(n0), ['APPLOADED01'], 'only the app asked');
   assert.strictEqual((await page.evaluate(() => window.__ttcQualityBadge.state())).learned, 1);
+
+  // The app plays the "up next" video (its 4K answer is learned): its big
+  // picture still gets no badge.
+  await page.evaluate(() => fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+    method: 'POST', body: JSON.stringify({ context: { client: { clientName: 'TVHTML5' } },
+                                           videoId: 'UPNEXTUHD01' }) }).then(r => r.text()));
+  await page.waitForTimeout(1300);
+  assert.strictEqual((await page.evaluate(() => window.__ttcQualityBadge.state())).learned, 2);
+  assert.strictEqual((await badges()).upnext, '');
 
   // Turned off from the configuration.
   await page.evaluate(() => window.__ttcQualityBadge.setEnabled(false));
