@@ -29,6 +29,7 @@
 #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 #include "starboard/shared/starboard/player/filter/audio_enhancer.h"
 #include "starboard/shared/starboard/player/filter/tizentube_debug_stats.h"
+#include "starboard/shared/starboard/player/filter/video_upscale_settings.h"
 #if BUILDFLAG(IS_IOS_TVOS)
 #include "cobalt/browser/tizentube_launcher/tizentube_launcher.h"
 #endif  // BUILDFLAG(IS_IOS_TVOS)
@@ -215,6 +216,21 @@ void H5vccTizenTube::SetLauncherRecommendations(const WTF::String& json) {
   bridge->SetLauncherRecommendations(env, json.Utf8().data());
 #elif BUILDFLAG(IS_IOS_TVOS)
   cobalt::tizentube::SetTopShelfRecommendations(json.Utf8());
+#endif
+}
+
+void H5vccTizenTube::SetVideoUpscale(bool enabled) {
+  if (enabled != starboard::IsVideoUpscaleEnabled()) {
+    LOG(INFO) << "[TizenTube] video upscale " << (enabled ? "on" : "off");
+  }
+  starboard::SetVideoUpscaleEnabled(enabled);
+}
+
+bool H5vccTizenTube::IsVideoUpscaleSupported() {
+#if BUILDFLAG(IS_IOS_TVOS)
+  return true;
+#else
+  return false;
 #endif
 }
 

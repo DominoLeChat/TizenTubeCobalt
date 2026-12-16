@@ -139,6 +139,8 @@ static_library("starboard_platform") {
     "media/url_player_get_extra_info.mm",
     "media/url_player_output_mode_supported.mm",
     "media/url_player_set_drm_system.mm",
+    "media/video_upscaler.h",
+    "media/video_upscaler.mm",
     "media/vp9_av_sample_buffer_helper.h",
     "media/vp9_hw_av_video_sample_buffer_builder.h",
     "media/vp9_hw_av_video_sample_buffer_builder.mm",
@@ -199,6 +201,7 @@ static_library("starboard_platform") {
     "CoreMedia.framework",
     "CoreVideo.framework",
     "MediaPlayer.framework",
+    "UIKit.framework",
     "VideoToolbox.framework",
   ]
 
