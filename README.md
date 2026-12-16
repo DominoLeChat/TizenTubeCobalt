@@ -5,19 +5,11 @@
     <br>
 </p>
 
-> ### What's new in this fork
->
-> - 🖥️ **Fixed on the 32-bit NVIDIA SHIELD TV (2019)**: no more frozen or glitching UI, and no black screen with Dolby Digital / passthrough audio.
-> - 🔄 **Background updates**: new versions are downloaded from this repository's releases while you watch, then installed in one click. No adb needed.
-> - ⚡ **Faster startup and smoother UI**: per-device performance tuning and a release (non-debuggable) build.
-> - 🔊 **Sound enhancement**: 10-band equalizer with presets, bass modes, dynamics, crossfeed and treble restoration, from the player's settings.
-> - 🎞️ **Better playback**: hardware VP9 preferred over software AV1, best AAC/Opus audio stream, and the right frame rate switch on "seamless only" TVs.
-> - 🐞 **Debug overlay**: codec, decoder, bitrates, dropped frames, picture/sound sync, audio chain, CPU, temperature and memory, from the player's settings.
-> - 🏷️ **4K / 8K / HDR badges** on video thumbnails, next to the views and date.
-> - 🏠 **Recommendations on the home screen**: a "TizenTube" channel on Android TV and the Top Shelf on Apple TV, with age-restricted videos filtered out.
-> - 🍏 **Apple TV app** (tvOS 26.2 or later): hardware VP9 up to 4K60 HDR10, with TizenTube built in.
+<p align="center">
+    <strong>📺 Android TV / Google TV</strong> &nbsp;·&nbsp; <strong>🍏 Apple TV</strong>
+</p>
 
-**TizenTube Cobalt** is an app based on [Cobalt](https://cobalt.dev) that enhances your favourite streaming website viewing experience by removing ads, adding [SponsorBlock](https://sponsor.ajay.app/) support, and providing useful features like video speed control.
+**TizenTube Cobalt** is a TV app based on [Cobalt](https://cobalt.dev) that improves your favourite streaming website: no ads, [SponsorBlock](https://sponsor.ajay.app/), [DeArrow](https://dearrow.ajay.app/), speed control, sound enhancement and more. It runs on **Android TV / Google TV** and on **Apple TV**, from the same code and with the same features.
 
 <details>
 <summary><strong>What is Cobalt?</strong></summary>
@@ -28,15 +20,28 @@ Cobalt is a lightweight, cross-platform application container and runtime for HT
 
 ## ✨ Features
 
-- 🛑 **Ad Blocker**: Enjoy your favourite streaming website without interruptions from ads.
-- ❗ **SponsorBlock Support**: Automatically skip sponsored segments in videos.
-- ⏭️ **Video Speed Control**: Adjust playback speed to your preference.
-- 🔺 **[DeArrow](https://dearrow.ajay.app/) Support**: Remove clickbait and misleading video titles.
-- ➕ **More to come!** Request features via [issues](https://github.com/reisxd/TizenTube/issues/new).
+On both platforms:
+
+- 🛑 **Ad blocker**: watch without interruptions from ads.
+- ❗ **SponsorBlock**: automatically skip sponsored segments.
+- 🔺 **DeArrow**: remove clickbait titles and thumbnails.
+- ⏭️ **Speed control**: adjust playback speed to your preference.
+- 🔊 **Sound enhancement**: 10-band equalizer with presets, bass modes, dynamics, crossfeed and treble restoration, from the player's settings.
+- 🔍 **Video upscale** (off by default): Apple's AI super-resolution on Apple TV, the device's own AI upscaling on Android TV (SHIELD TV).
+- 🏷️ **4K / 8K / HDR badges** on video thumbnails, next to the views and date.
+- 🏠 **Recommendations on the home screen**, with age-restricted videos filtered out.
+- 🐞 **Debug overlay**: codec, decoder, bitrates, dropped frames, picture/sound sync, audio chain, CPU and memory, from the player's settings.
+- 🔄 **Updates**: you always know when a new version is out (see below).
+
+| | 📺 Android TV / Google TV | 🍏 Apple TV |
+| --- | --- | --- |
+| Devices | Android TV 7 or later, 32 or 64-bit (one APK for all) | Apple TV 4K, tvOS 26.2 or later |
+| Video | Hardware VP9 and AV1 when the device has them, HDR, frame rate switching (also on "seamless only" TVs) | Hardware VP9 up to 4K60 HDR10 |
+| Sound enhancement | All audio | Opus and AAC (stereo) |
+| Home screen | "TizenTube" channel | Top Shelf |
+| Updates | Downloaded in the background, installed in one click | A notice tells you; you install it yourself (sideloading) |
 
 ## ⬇️ Download
-
-Get the latest release for your platform:
 
 <p align="left">
     <a href="https://github.com/DominoLeChat/TizenTubeCobalt/releases/latest">
@@ -47,23 +52,30 @@ Get the latest release for your platform:
     </a>
 </p>
 
-> 💡 For a better experience, preferably use TizenTube Cobalt on a [**Google TV certified device.**](https://www.androidtv-guide.com/)
+| Platform | File in the latest release |
+| --- | --- |
+| 📺 Android TV / Google TV | `TizenTubeCobalt-vX.Y.Z.apk` |
+| 🍏 Apple TV | `TizenTube-Cobalt-tvOS.ipa` |
 
-## ❓ How to Install
+## ❓ How to install
 
-### Android TV
+### 📺 Android TV / Google TV
 
-1. Download the latest release from the link above: `-arm.apk` for 32-bit devices (such as the 2019 SHIELD TV), `-arm64.apk` for 64-bit ones. If unsure, take `-arm.apk`: it runs everywhere.
-2. Sideload or install the app on your device (using a file manager, the *Downloader* app or ADB).
-3. Open the app and enjoy an enhanced streaming experience! Later versions are downloaded in the background and offered in one click.
+1. Download `TizenTubeCobalt-vX.Y.Z.apk`. The same APK works on every device: Android installs the 64-bit version on 64-bit devices and the 32-bit version on the others, such as the 2019 NVIDIA SHIELD TV.
+2. Install it with a file manager, the *Downloader* app or ADB.
+3. That's it. Later versions are downloaded in the background while you watch, then offered with an **Install** button. Your settings are kept.
 
-### Apple TV
+> 💡 The `-arm.apk` and `-arm64.apk` files of a release are copies of the same APK, kept so that versions 2.1.x and earlier can update themselves.
 
-1. Download `TizenTube-Cobalt-tvOS.ipa` from the latest release.
+### 🍏 Apple TV
+
+1. Download `TizenTube-Cobalt-tvOS.ipa`.
 2. Install it with a sideloading tool that signs it with your Apple account, such as ATVLoadly or Sideloadly. With a free account, the app must be re-signed every 7 days.
-3. From a Mac with Xcode, `.github/tizentube/tvos/compiler-sur-mac.sh` builds the app and `.github/tizentube/tvos/installer-apple-tv.sh` signs and installs it.
+3. Or, from a Mac with Xcode: `.github/tizentube/tvos/compiler-sur-mac.sh` builds the app and `.github/tizentube/tvos/installer-apple-tv.sh` signs and installs it.
 
-There is no in-app updater on Apple TV: install new versions the same way.
+Apple TV apps cannot update themselves outside the App Store. When a new version is out, a notice shows for a few seconds in the top right corner (at most once a day, never over a playing video): install it the same way.
+
+**Good to know:** tvOS does not allow JIT compilers in third-party apps, so the interface is a little slower than on Android TV and the first launch takes longer. The Apple TV has no AV1 decoder.
 
 ## 🌐 Community & Support
 

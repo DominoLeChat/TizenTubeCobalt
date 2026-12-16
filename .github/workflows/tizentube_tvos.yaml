@@ -11,8 +11,8 @@ name: TizenTube tvOS
 
 on:
   # On main, a finished build adds TizenTube-Cobalt-tvOS.ipa to the release of
-  # the version in cobalt/android/BUILD.gn when that release was made from this
-  # commit (see the "publish" job).
+  # the version in cobalt/build/tizentube_version.gni when that release was
+  # made from this commit (see the "publish" job).
   push:
     branches:
       - main
@@ -20,6 +20,8 @@ on:
       - 'starboard/tvos/**'
       - 'cobalt/BUILD.gn'
       - 'cobalt/android/BUILD.gn'
+      - 'cobalt/build/tizentube_version.gni'
+      - 'cobalt/browser/h5vcc_tizentube/**'
       - 'cobalt/app/**'
       - 'cobalt/shell/app/**'
       - 'cobalt/browser/tvos/**'
@@ -34,6 +36,7 @@ on:
       - 'cobalt/shell/app/ios/**'
       - 'third_party/blink/renderer/core/dom/tizentube_launcher_script.h'
       - 'third_party/blink/renderer/core/dom/tizentube_quality_badge_script.h'
+      - 'third_party/blink/renderer/core/dom/tizentube_update_notice_script.h'
       - 'third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/**'
   pull_request:
     branches:
@@ -55,6 +58,7 @@ on:
       - 'cobalt/shell/app/ios/**'
       - 'third_party/blink/renderer/core/dom/tizentube_launcher_script.h'
       - 'third_party/blink/renderer/core/dom/tizentube_quality_badge_script.h'
+      - 'third_party/blink/renderer/core/dom/tizentube_update_notice_script.h'
       - 'third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/**'
   workflow_dispatch:
     inputs:
@@ -317,11 +321,16 @@ jobs:
           set -euo pipefail
           ls -la dist
           test -f dist/TizenTube-Cobalt-tvOS.ipa
-          gn=$(gh api "repos/${GITHUB_REPOSITORY}/contents/cobalt/android/BUILD.gn?ref=${SHA}" \
-                 -H "Accept: application/vnd.github.raw")
-          version=$(sed -n 's/^ *tizentube_version_name *= *"\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' <<<"${gn}" | head -n1)
+          # cobalt/android/BUILD.gn held the version before v2.3.0.
+          version=""
+          for file in cobalt/build/tizentube_version.gni cobalt/android/BUILD.gn; do
+            gn=$(gh api "repos/${GITHUB_REPOSITORY}/contents/${file}?ref=${SHA}" \
+                   -H "Accept: application/vnd.github.raw" 2>/dev/null || true)
+            version=$(sed -n 's/^ *tizentube_version_name *= *"\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' <<<"${gn}" | head -n1)
+            [[ -n "${version}" ]] && break
+          done
           if [[ -z "${version}" ]]; then
-            echo "::warning::No version in cobalt/android/BUILD.gn: the IPA stays in the run artifacts."
+            echo "::warning::No version in cobalt/build/tizentube_version.gni: the IPA stays in the run artifacts."
             exit 0
           fi
           TAG="v${version}"

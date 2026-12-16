@@ -12,11 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import("//cobalt/build/tizentube_version.gni")
+
 source_set("h5vcc_tizentube") {
   sources = [
     "h5vcc_tizentube_impl.cc",
     "h5vcc_tizentube_impl.h",
   ]
+
+  # GetVersion() on platforms without the Android app's PackageInfo (Apple
+  # TV): the update notice compares it with the latest GitHub release.
+  defines = [ "TIZENTUBE_VERSION_NAME=\"$tizentube_version_name\"" ]
 
   deps = [
     "//base",

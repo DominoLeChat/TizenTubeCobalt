@@ -22,10 +22,11 @@ import java.util.regex.Pattern;
 /**
  * Release tag and APK asset rules of the TizenTube Cobalt in-app updater.
  *
- * <p>Releases are tagged vMAJOR.MINOR.PATCH and carry one APK per architecture, named
- * TizenTubeCobalt-vX.Y.Z-arm.apk (32-bit) and TizenTubeCobalt-vX.Y.Z-arm64.apk (64-bit), see
- * .github/workflows/tizentube_apk.yaml. No Android dependency, so the rules are unit tested on
- * the JVM.
+ * <p>Releases are tagged vMAJOR.MINOR.PATCH. Since v2.3.0 they carry one universal APK for 32-bit
+ * and 64-bit ARM, TizenTubeCobalt-vX.Y.Z.apk, plus copies of it named like the per-architecture
+ * APKs of earlier releases (TizenTubeCobalt-vX.Y.Z-arm.apk and -arm64.apk) for the updaters of
+ * v2.1.x, see .github/workflows/tizentube_apk.yaml. No Android dependency, so the rules are unit
+ * tested on the JVM.
  */
 public final class ReleaseVersions {
   private static final Pattern VERSION =
@@ -74,12 +75,25 @@ public final class ReleaseVersions {
     return v[0] * 10000L + v[1] * 100L + v[2];
   }
 
+  /** Per-architecture APK names of releases before v2.3.0 (and their copies since). */
+  private static final Pattern ARCH_APK = Pattern.compile("-(arm|arm64|x86|x86_64)\\.apk$");
+
   /**
-   * Returns the index of the APK for the running architecture in {@code assetNames}, or -1. The
-   * update must keep the architecture of the installed APK, not the device's preferred one: the
-   * 32-bit build installed on a 64-bit SHIELD must be updated with the 32-bit build.
+   * Returns the index of the APK to install from {@code assetNames}, or -1: the universal APK
+   * when the release has one, otherwise (releases before v2.3.0) the APK of the running
+   * architecture.
+   *
+   * <p>At each install Android picks, from the universal APK, the libraries of the device's
+   * preferred ABI: armeabi-v7a on a device with a 32-bit userspace such as the 2019 SHIELD TV,
+   * arm64-v8a on a 64-bit one.
    */
   public static int pickAsset(List<String> assetNames, boolean is64Bit) {
+    for (int i = 0; i < assetNames.size(); i++) {
+      String name = assetNames.get(i);
+      if (isUniversalApk(name)) {
+        return i;
+      }
+    }
     String suffix = is64Bit ? "-arm64.apk" : "-arm.apk";
     for (int i = 0; i < assetNames.size(); i++) {
       String name = assetNames.get(i);
@@ -88,5 +102,14 @@ public final class ReleaseVersions {
       }
     }
     return -1;
+  }
+
+  /** True for the universal APK of a release, TizenTubeCobalt-vX.Y.Z.apk. */
+  public static boolean isUniversalApk(String assetName) {
+    if (assetName == null) {
+      return false;
+    }
+    String name = assetName.toLowerCase(Locale.US);
+    return name.endsWith(".apk") && !ARCH_APK.matcher(name).find();
   }
 }

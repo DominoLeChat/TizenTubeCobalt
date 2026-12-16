@@ -64,8 +64,9 @@ void H5vccTizentubeImpl::GetVersion(GetVersionCallback callback) {
     std::string version = StarboardBridge::GetInstance()->GetVersion(env);
     std::move(callback).Run(version);
   #else
-    // Mojo requires every response callback to be run.
-    std::move(callback).Run(std::string());
+    // The version this app was built as (cobalt/build/tizentube_version.gni),
+    // e.g. for the update notice on Apple TV.
+    std::move(callback).Run(std::string(TIZENTUBE_VERSION_NAME));
   #endif  // BUILDFLAG(IS_ANDROID)
 }
 

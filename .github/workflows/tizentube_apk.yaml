@@ -1,13 +1,17 @@
-# Builds the TizenTube Cobalt APKs (32-bit and 64-bit ARM) on GitHub-hosted
-# runners.
+# Builds the TizenTube Cobalt APK on GitHub-hosted runners: the 32-bit and
+# 64-bit ARM builds are made separately, then merged into one universal APK
+# (.github/tizentube/make_universal_apk.sh) that installs on every device:
+# Android picks the 64-bit libraries on a 64-bit device, the 32-bit ones
+# otherwise.
 #
-# - Pull requests to main: builds both APKs and attaches them to the run as
-#   artifacts ("apk-android-arm", "apk-android-arm64") for testing.
-# - Push to main: if the version in cobalt/android/BUILD.gn
-#   (tizentube_version_name) has no tag vX.Y.Z yet, builds both APKs and
+# - Pull requests to main: builds the APKs and attaches them to the run as
+#   artifacts ("apk-universal", plus "apk-android-arm" and "apk-android-arm64")
+#   for testing.
+# - Push to main: if the version in cobalt/build/tizentube_version.gni
+#   (tizentube_version_name) has no tag vX.Y.Z yet, builds the APK and
 #   publishes release vX.Y.Z (the release creates the tag). Merging a version
 #   bump is all a release needs. Other pushes to main build nothing.
-# - Tag push (v*): builds both APKs and publishes a GitHub release.
+# - Tag push (v*): builds the APK and publishes a GitHub release.
 # - Manual run (Actions > TizenTube APK > Run workflow): choose the build type
 #   and platforms; set "release_tag" to publish a release (a pre-release
 #   unless "prerelease" is unticked).
@@ -102,11 +106,16 @@ jobs:
                 # Push to main: release the version in BUILD.gn if it has no
                 # tag yet, otherwise build nothing.
                 platforms="none"
-                gn=$(gh api "repos/${GITHUB_REPOSITORY}/contents/cobalt/android/BUILD.gn?ref=${SHA}" \
-                       -H "Accept: application/vnd.github.raw")
-                version=$(sed -n 's/^ *tizentube_version_name *= *"\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' <<<"${gn}" | head -n1)
+                # cobalt/android/BUILD.gn held the version before v2.3.0.
+                version=""
+                for file in cobalt/build/tizentube_version.gni cobalt/android/BUILD.gn; do
+                  gn=$(gh api "repos/${GITHUB_REPOSITORY}/contents/${file}?ref=${SHA}" \
+                         -H "Accept: application/vnd.github.raw" 2>/dev/null || true)
+                  version=$(sed -n 's/^ *tizentube_version_name *= *"\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' <<<"${gn}" | head -n1)
+                  [[ -n "${version}" ]] && break
+                done
                 if [[ -z "${version}" ]]; then
-                  echo "::warning::No tizentube_version_name X.Y.Z in cobalt/android/BUILD.gn: nothing to release."
+                  echo "::warning::No tizentube_version_name X.Y.Z in cobalt/build/tizentube_version.gni: nothing to release."
                 elif gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v${version}" >/dev/null 2>&1; then
                   echo "Tag v${version} already exists: nothing to release."
                 else
@@ -170,12 +179,51 @@ jobs:
     secrets:
       keystore_base64: ${{ secrets.TIZENTUBE_KEYSTORE_BASE64 }}
 
-  publish:
+  # One APK for both architectures, signed with the release key.
+  universal:
     needs: [setup, arm, arm64]
+    if: needs.arm.result == 'success' && needs.arm64.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout CI scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.setup.outputs.sha }}
+          fetch-depth: 1
+          sparse-checkout: .github/tizentube
+          persist-credentials: false
+
+      - name: Download the 32-bit and 64-bit APKs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: apk-android-*
+          merge-multiple: true
+          path: dist
+
+      - name: Merge them into one APK
+        shell: bash
+        env:
+          TT_KEYSTORE_BASE64: ${{ secrets.TIZENTUBE_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p universal
+          bash .github/tizentube/make_universal_apk.sh dist universal/TizenTubeCobalt.apk
+
+      - name: Upload the universal APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-universal
+          path: universal/TizenTubeCobalt.apk
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
+
+  publish:
+    needs: [setup, arm, arm64, universal]
     if: >-
       always() && !cancelled() &&
       needs.setup.outputs.release_tag != '' &&
       needs.arm.result != 'failure' && needs.arm64.result != 'failure' &&
+      needs.universal.result != 'failure' &&
       (needs.arm.result == 'success' || needs.arm64.result == 'success')
     runs-on: ubuntu-latest
     permissions:
@@ -185,18 +233,30 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           pattern: apk-*
-          merge-multiple: true
-          path: dist
+          path: artifacts
 
-      - name: Check that every APK was built
+      - name: Pick the APKs to publish
         shell: bash
         env:
           BUILD_ARM: ${{ needs.setup.outputs.build_arm }}
           BUILD_ARM64: ${{ needs.setup.outputs.build_arm64 }}
         run: |
+          set -euo pipefail
+          ls -laR artifacts
+          mkdir -p dist
+          if [[ "${BUILD_ARM}" == "true" && "${BUILD_ARM64}" == "true" ]]; then
+            # Both architectures: only the universal APK is published.
+            cp artifacts/apk-universal/TizenTubeCobalt.apk dist/universal.apk
+          else
+            # A manual run for one architecture publishes that build alone.
+            if [[ "${BUILD_ARM}" == "true" ]]; then
+              cp artifacts/apk-android-arm/TizenTubeCobalt-armeabi-v7a.apk dist/
+            fi
+            if [[ "${BUILD_ARM64}" == "true" ]]; then
+              cp artifacts/apk-android-arm64/TizenTubeCobalt-arm64-v8a.apk dist/
+            fi
+          fi
           ls -la dist
-          if [[ "${BUILD_ARM}" == "true" ]]; then test -f dist/TizenTubeCobalt-armeabi-v7a.apk; fi
-          if [[ "${BUILD_ARM64}" == "true" ]]; then test -f dist/TizenTubeCobalt-arm64-v8a.apk; fi
 
       # Release notes written for this version, if any:
       # .github/tizentube/release-notes/<tag>.md at the released commit.
@@ -218,10 +278,32 @@ jobs:
           PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease }}
         run: |
           set -euo pipefail
-          # The in-app updater picks the asset whose name ends with "-arm.apk"
-          # (32-bit) or "-arm64.apk" (64-bit).
-          mv dist/TizenTubeCobalt-armeabi-v7a.apk "dist/TizenTubeCobalt-${TAG}-arm.apk" 2>/dev/null || true
-          mv dist/TizenTubeCobalt-arm64-v8a.apk "dist/TizenTubeCobalt-${TAG}-arm64.apk" 2>/dev/null || true
+          # Release assets:
+          # - TizenTubeCobalt-vX.Y.Z.apk, the universal APK, which the in-app
+          #   updater of v2.3.0 and later downloads (ReleaseVersions.pickAsset);
+          # - two copies of it under the names that the updaters of v2.1.x
+          #   and earlier look for ("-arm.apk" for 32-bit, "-arm64.apk" for
+          #   64-bit), so that those versions update too. Set
+          #   LEGACY_UPDATER_ASSETS to false once nobody runs them any more.
+          LEGACY_UPDATER_ASSETS=true
+          files=()
+          if [[ -f dist/universal.apk ]]; then
+            mv dist/universal.apk "dist/TizenTubeCobalt-${TAG}.apk"
+            files+=("dist/TizenTubeCobalt-${TAG}.apk#TizenTubeCobalt-${TAG}.apk (32 et 64 bits / 32 and 64-bit)")
+            if [[ "${LEGACY_UPDATER_ASSETS}" == "true" ]]; then
+              for arch in arm arm64; do
+                cp "dist/TizenTubeCobalt-${TAG}.apk" "dist/TizenTubeCobalt-${TAG}-${arch}.apk"
+                files+=("dist/TizenTubeCobalt-${TAG}-${arch}.apk#TizenTubeCobalt-${TAG}-${arch}.apk (même APK, pour la mise à jour depuis la v2.1.x / same APK, for updates from v2.1.x)")
+              done
+            fi
+          else
+            for f in dist/TizenTubeCobalt-armeabi-v7a.apk dist/TizenTubeCobalt-arm64-v8a.apk; do
+              [[ -f "${f}" ]] || continue
+              case "${f}" in *armeabi*) arch=arm ;; *) arch=arm64 ;; esac
+              mv "${f}" "dist/TizenTubeCobalt-${TAG}-${arch}.apk"
+              files+=("dist/TizenTubeCobalt-${TAG}-${arch}.apk")
+            done
+          fi
           notes="src/.github/tizentube/release-notes/${TAG}.md"
           flags=(--title "TizenTube Cobalt ${TAG}" --target "${SHA}")
           if [[ -f "${notes}" ]]; then
@@ -236,10 +318,10 @@ jobs:
             flags+=(--prerelease)
           fi
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" dist/*.apk --clobber --repo "${GITHUB_REPOSITORY}"
+            gh release upload "${TAG}" "${files[@]}" --clobber --repo "${GITHUB_REPOSITORY}"
             if [[ -f "${notes}" ]]; then
               gh release edit "${TAG}" --notes-file "${notes}" --repo "${GITHUB_REPOSITORY}"
             fi
           else
-            gh release create "${TAG}" dist/*.apk --repo "${GITHUB_REPOSITORY}" "${flags[@]}"
+            gh release create "${TAG}" "${files[@]}" --repo "${GITHUB_REPOSITORY}" "${flags[@]}"
           fi
