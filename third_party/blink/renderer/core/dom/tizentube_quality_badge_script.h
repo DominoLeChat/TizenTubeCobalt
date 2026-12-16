@@ -38,7 +38,9 @@ namespace blink {
 //
 // The badge goes at the end of the tile's metadata line, after the views and
 // the date, as small grey boxes like YouTube's former badges; tiles without a
-// metadata line get it in the thumbnail's bottom left corner.
+// metadata line get it in the thumbnail's bottom left corner. On YouTube's TV
+// pages, only the thumbnails of tiles (ytlr-tile-renderer) get a badge: never
+// the big picture of the "up next" screen at the end of a video.
 //
 // Turned off with the configuration key "ttcQualityBadge" = false in
 // localStorage "ytaf-configuration" (the TizenTube userscript's settings), or
@@ -287,13 +289,23 @@ inline constexpr char kTizenTubeQualityBadgeScript[] = R"JS((function() {
     return null;
   }
 
+  // Whether el is part of YouTube's TV page (its ytlr-* elements).
+  function inLeanback(el) {
+    for (var n = el; n && n.tagName; n = n.parentElement) {
+      if (n.tagName.indexOf('YTLR-') === 0) return true;
+    }
+    return false;
+  }
+
   // The thumbnail elements and their video ids.
   function thumbnails() {
     var out = [];
     var nodes = document.querySelectorAll(
         'img[src*="/vi/"], img[src*="/vi_webp/"], img[src*="videoID="],' +
         '[style*="/vi/"], [style*="/vi_webp/"], [style*="videoID="]');
-    var maxW = (window.innerWidth || 1920) * 0.6;
+    // Tiles are at most about a third of the screen wide; anything bigger is
+    // a picture (player background, "up next" video, banner), not a tile.
+    var maxW = (window.innerWidth || 1920) * 0.4;
     for (var i = 0; i < nodes.length; i++) {
       var el = nodes[i];
       var url = el.tagName === 'IMG' ? el.getAttribute('src') :
@@ -302,6 +314,11 @@ inline constexpr char kTizenTubeQualityBadgeScript[] = R"JS((function() {
       if (!id) continue;
       var host = el.tagName === 'IMG' ? el.parentElement : el;
       if (!host || host.closest('.ytaf-ui-container')) continue;
+      // YouTube's own TV pages: only the thumbnails of video tiles. The big
+      // pictures (the "up next" video at the end of a video, channel banners)
+      // are not tiles, and a badge in their corner ends up large in the
+      // middle of the screen.
+      if (!host.closest('ytlr-tile-renderer') && inLeanback(host)) continue;
       var w = host.offsetWidth;
       // Hidden, or a full screen picture (player background, end screen).
       if (!w || w > maxW || w < 120) continue;
