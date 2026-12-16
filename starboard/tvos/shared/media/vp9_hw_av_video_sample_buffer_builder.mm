@@ -392,24 +392,40 @@ void Vp9HwAVVideoSampleBufferBuilder::OnFrameDecoded(
                            kCVAttachmentMode_ShouldPropagate);
   }
 
+  const CMTime presentation_time =
+      CMTimeMake(input_buffer->timestamp() + media_time_offset_, 1000000);
+  // "Upscale vidéo": shows the upscaled copy instead when there is one.
+  if (!upscaler_) {
+    upscaler_ = std::make_unique<VideoUpscaler>();
+  }
+  CVPixelBufferRef upscaled =
+      upscaler_->Upscale(image_buffer, presentation_time);
+  CVImageBufferRef output_buffer = upscaled ? upscaled : image_buffer;
+
   CMVideoFormatDescriptionRef format_description = nullptr;
   OSStatus result = CMVideoFormatDescriptionCreateForImageBuffer(
-      kCFAllocatorDefault, image_buffer, &format_description);
+      kCFAllocatorDefault, output_buffer, &format_description);
   if (result != noErr) {
+    if (upscaled) {
+      CVPixelBufferRelease(upscaled);
+    }
     ReportOSError("CMVideoFormatDescriptionCreateForImageBuffer", result);
     return;
   }
   CMSampleTimingInfo timing_info = {
       .duration = kCMTimeInvalid,
-      .presentationTimeStamp = CMTimeMake(
-          input_buffer->timestamp() + media_time_offset_, 1000000),
+      .presentationTimeStamp = presentation_time,
       .decodeTimeStamp = kCMTimeInvalid,
   };
   CMSampleBufferRef cm_sample_buffer = nullptr;
   result = CMSampleBufferCreateReadyWithImageBuffer(
-      kCFAllocatorDefault, image_buffer, format_description, &timing_info,
+      kCFAllocatorDefault, output_buffer, format_description, &timing_info,
       &cm_sample_buffer);
   CFRelease(format_description);
+  if (upscaled) {
+    // |cm_sample_buffer| holds its own reference.
+    CVPixelBufferRelease(upscaled);
+  }
   if (result != noErr) {
     ReportOSError("CMSampleBufferCreateReadyWithImageBuffer", result);
     return;

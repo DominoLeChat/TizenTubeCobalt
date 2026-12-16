@@ -486,6 +486,11 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
         lines.push(['  Sortie ' + nv.outputMode +
                     (nv.tunnel ? ' · mode tunnel' : '')]);
       }
+      if (nv.upscale) {
+        // "Upscale vidéo" (Apple TV): what it does, or why it doesn't.
+        lines.push(['  Upscale ' + nv.upscale,
+                    /→/.test(nv.upscale) ? OK : NORMAL]);
+      }
       lines.push(syncLine(nv, video));
       lines.push(['  Débit ' + rate(mediaBitrate(vinfo)) +
                   (vformat && vformat.bitrate ?

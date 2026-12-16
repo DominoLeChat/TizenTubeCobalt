@@ -82,6 +82,13 @@ TEST(TizenTubeDebugStatsTest, ReportsMediaStateAndResetsLevels) {
 
   TizenTubeDebugStats::ReportVideoDecoder("c2.android.av1.decoder", false);
   EXPECT_TRUE(Contains(TizenTubeDebugStats::ToJson(""), "\"hardware\":false"));
+
+  // The upscaler status only shows on platforms that report one.
+  EXPECT_FALSE(Contains(TizenTubeDebugStats::ToJson(""), "upscale"));
+  TizenTubeDebugStats::ReportVideoUpscale("1280×720 → 2560×1440 (x2)");
+  EXPECT_TRUE(Contains(TizenTubeDebugStats::ToJson(""),
+                       "\"upscale\":\"1280×720 → 2560×1440 (x2)\""));
+  TizenTubeDebugStats::ReportVideoUpscale("");
   TizenTubeDebugStats::SetEnabled(false);
 }
 

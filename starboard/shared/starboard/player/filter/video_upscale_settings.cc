@@ -1,0 +1,58 @@
+// Copyright 2026 The TizenTube Cobalt Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "starboard/shared/starboard/player/filter/video_upscale_settings.h"
+
+#include <atomic>
+
+namespace starboard {
+
+namespace {
+
+// Off until the page says otherwise: the page script sends the user's choice
+// at startup, and every second after that.
+std::atomic<bool> g_enabled{false};
+
+// Tolerance above the screen height, so that e.g. 1080p x2 still counts for
+// a 2160p screen with a few pixels less.
+constexpr float kOvershootTolerance = 1.05f;
+
+}  // namespace
+
+void SetVideoUpscaleEnabled(bool enabled) {
+  g_enabled.store(enabled, std::memory_order_relaxed);
+}
+
+bool IsVideoUpscaleEnabled() {
+  return g_enabled.load(std::memory_order_relaxed);
+}
+
+float ChooseVideoUpscaleFactor(int source_height,
+                               int screen_height,
+                               const std::vector<float>& supported) {
+  if (source_height <= 0 || screen_height <= 0 ||
+      source_height >= screen_height) {
+    return 0;
+  }
+  const float limit = screen_height * kOvershootTolerance;
+  float best = 0;
+  for (float factor : supported) {
+    if (factor > 1.f && source_height * factor <= limit && factor > best) {
+      best = factor;
+    }
+  }
+  return best;
+}
+
+}  // namespace starboard
