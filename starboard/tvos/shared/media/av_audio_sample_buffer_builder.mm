@@ -14,6 +14,9 @@
 
 #import "starboard/tvos/shared/media/av_audio_sample_buffer_builder.h"
 
+#import <AudioToolbox/AudioToolbox.h>
+
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -34,11 +37,113 @@ constexpr AudioFormatID kAudioFormatMPEG4QAAC =
 constexpr int kAacFramesPerPacket = 1024;
 constexpr int kADTSHeaderSize = 7;
 
+// TizenTube: runs the audio effects (EQ, harmonics, dynamics... shared with
+// the Android version) on decoded float PCM, then wraps it into a sample
+// buffer for AVSampleBufferAudioRenderer. Used by every builder that decodes
+// before the renderer (Opus, and unencrypted stereo AAC).
+class PcmEffects {
+ public:
+  PcmEffects(int channels, int sample_rate, const char* codec_name)
+      : channels_(channels), sample_rate_(sample_rate) {
+    enhancer_ = std::make_unique<AudioEnhancer>(channels, sample_rate);
+    TizenTubeDebugStats::ReportAudioPath(
+        "PCM (AVSampleBufferAudioRenderer)",
+        std::to_string(channels) + " ch, " + std::to_string(sample_rate) +
+            " Hz",
+        codec_name);
+  }
+
+  void Reset() { enhancer_->Reset(); }
+
+  void Process(float* pcm, int frames) {
+    if (frames <= 0) {
+      return;
+    }
+    const int samples = frames * channels_;
+    const bool measure = TizenTubeDebugStats::IsEnabled();
+    float peak_in = 0;
+    int64_t start_ns = 0;
+    if (measure) {
+      peak_in = TizenTubeDebugStats::Peak(pcm, samples);
+      start_ns = TizenTubeDebugStats::MonotonicNowNs();
+    }
+    enhancer_->Process(pcm, frames, GetAudioEnhancerSettings());
+    int limited_frames = 0;
+    float limiter_min_gain = 1.f;
+    enhancer_->TakeLimiterStats(&limited_frames, &limiter_min_gain);
+    if (measure) {
+      TizenTubeDebugStats::ReportAudioProcessing(
+          peak_in, TizenTubeDebugStats::Peak(pcm, samples),
+          TizenTubeDebugStats::MonotonicNowNs() - start_ns, frames,
+          sample_rate_, limited_frames, limiter_min_gain);
+    }
+  }
+
+ private:
+  const int channels_;
+  const int sample_rate_;
+  std::unique_ptr<AudioEnhancer> enhancer_;
+};
+
+// Float PCM, interleaved, as decoded by libopus and AudioConverter.
+AudioStreamBasicDescription FloatPcmFormat(int channels, int sample_rate) {
+  AudioStreamBasicDescription format = {0};
+  format.mSampleRate = sample_rate;
+  format.mFormatID = kAudioFormatLinearPCM;
+  format.mFormatFlags = kAudioFormatFlagIsFloat;
+  format.mBitsPerChannel =
+      8 * GetBytesPerSample(kSbMediaAudioSampleTypeFloat32);
+  format.mChannelsPerFrame = channels;
+  format.mBytesPerFrame =
+      channels * GetBytesPerSample(kSbMediaAudioSampleTypeFloat32);
+  format.mFramesPerPacket = 1;
+  format.mBytesPerPacket = format.mBytesPerFrame;
+  return format;
+}
+
+// Copies |bytes| of PCM into a new sample buffer of |frames| frames.
+OSStatus CreatePcmSampleBuffer(CMAudioFormatDescriptionRef format_description,
+                               const void* data,
+                               size_t bytes,
+                               int frames,
+                               int64_t timestamp_us,
+                               CMSampleBufferRef* sample_buffer,
+                               const char** failed_action) {
+  CMBlockBufferRef block;
+  OSStatus status = CMBlockBufferCreateWithMemoryBlock(
+      NULL, NULL, bytes, NULL, NULL, 0, bytes, 0, &block);
+  if (status != 0) {
+    *failed_action = "BlockBufferCreate";
+    return status;
+  }
+  status = CMBlockBufferReplaceDataBytes(data, block, 0, bytes);
+  if (status != 0) {
+    *failed_action = "BlockCopyData";
+    CFRelease(block);
+    return status;
+  }
+  status = CMAudioSampleBufferCreateWithPacketDescriptions(
+      NULL, block, true, NULL, NULL, format_description, frames,
+      CMTimeMake(timestamp_us, 1000000), NULL, sample_buffer);
+  CFRelease(block);
+  if (status != 0) {
+    *failed_action = "CreateSampleBuffer";
+  }
+  return status;
+}
+
 class AacAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
  public:
   AacAVSampleBufferBuilder(const AudioStreamInfo& audio_stream_info,
                            bool is_encrypted)
       : AVAudioSampleBufferBuilder(audio_stream_info) {
+    // TizenTube: unencrypted mono/stereo AAC (YouTube's itag 140, used when a
+    // video has no Opus track) is decoded here so the audio effects apply to
+    // it too. Encrypted (FairPlay) and multichannel AAC stay compressed.
+    if (!is_encrypted && audio_stream_info.number_of_channels >= 1 &&
+        audio_stream_info.number_of_channels <= 2 && CreateDecoder()) {
+      return;
+    }
     AudioStreamBasicDescription input_format = {0};
     input_format.mSampleRate = audio_stream_info.samples_per_second;
     input_format.mFormatID =
@@ -58,7 +163,24 @@ class AacAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
     }
   }
 
-  ~AacAVSampleBufferBuilder() override { CFRelease(format_description_); }
+  ~AacAVSampleBufferBuilder() override {
+    if (converter_) {
+      AudioConverterDispose(converter_);
+    }
+    if (format_description_) {
+      CFRelease(format_description_);
+    }
+  }
+
+  void Reset() override {
+    AVAudioSampleBufferBuilder::Reset();
+    if (converter_) {
+      AudioConverterReset(converter_);
+    }
+    if (effects_) {
+      effects_->Reset();
+    }
+  }
 
   bool BuildSampleBuffer(const scoped_refptr<InputBuffer>& input_buffer,
                          int64_t media_time_offset,
@@ -70,6 +192,11 @@ class AacAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
     SB_DCHECK(frames_in_buffer);
     SB_DCHECK(!error_occurred_);
     SB_DCHECK(input_buffer->audio_stream_info().codec == kSbMediaAudioCodecAac);
+
+    if (converter_) {
+      return BuildDecodedSampleBuffer(input_buffer, media_time_offset,
+                                      sample_buffer, frames_in_buffer);
+    }
 
     CMBlockBufferRef block;
     // TODO: Avoid releasing |input_buffer| before |sample_buffer| is released,
@@ -102,7 +229,135 @@ class AacAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
   }
 
  private:
-  CMAudioFormatDescriptionRef format_description_ = {0};
+  struct InputPacket {
+    const uint8_t* data = nullptr;
+    UInt32 size = 0;
+    AudioStreamPacketDescription description = {0};
+    bool used = false;
+  };
+
+  static OSStatus ProvideInput(AudioConverterRef converter,
+                               UInt32* packets,
+                               AudioBufferList* data,
+                               AudioStreamPacketDescription** description,
+                               void* user_data) {
+    InputPacket* input = static_cast<InputPacket*>(user_data);
+    if (input->used) {
+      *packets = 0;
+      return 0;
+    }
+    *packets = 1;
+    data->mNumberBuffers = 1;
+    data->mBuffers[0].mData = const_cast<uint8_t*>(input->data);
+    data->mBuffers[0].mDataByteSize = input->size;
+    if (description) {
+      *description = &input->description;
+    }
+    input->used = true;
+    return 0;
+  }
+
+  // Same AAC to float PCM conversion as TvosAudioDecoder. Returns false (and
+  // leaves the builder on the compressed path) if it cannot be set up.
+  bool CreateDecoder() {
+    const int channels = audio_stream_info_.number_of_channels;
+    const int rate = audio_stream_info_.samples_per_second;
+    AudioStreamBasicDescription input_format = {0};
+    input_format.mSampleRate = rate;
+    input_format.mFormatID = kAudioFormatMPEG4AAC;
+    input_format.mFormatFlags = kAudioFormatFlagIsFloat;
+    input_format.mChannelsPerFrame = channels;
+    input_format.mFramesPerPacket = kAacFramesPerPacket;
+    AudioStreamBasicDescription output_format = FloatPcmFormat(channels, rate);
+
+    OSStatus status =
+        AudioConverterNew(&input_format, &output_format, &converter_);
+    if (status != 0) {
+      SB_LOG(WARNING) << "AAC decoder unavailable (" << status
+                      << "), audio effects are off for AAC.";
+      converter_ = nullptr;
+      return false;
+    }
+    AudioChannelLayout channel_layout = {0};
+    channel_layout.mChannelLayoutTag = channels == 1
+                                           ? kAudioChannelLayoutTag_Mono
+                                           : kAudioChannelLayoutTag_Stereo;
+    status = CMAudioFormatDescriptionCreate(
+        NULL, &output_format, sizeof(channel_layout), &channel_layout, 0, NULL,
+        NULL, &format_description_);
+    if (status != 0) {
+      SB_LOG(WARNING) << "PCM format description failed (" << status
+                      << "), audio effects are off for AAC.";
+      AudioConverterDispose(converter_);
+      converter_ = nullptr;
+      format_description_ = nullptr;
+      return false;
+    }
+    effects_ = std::make_unique<PcmEffects>(channels, rate, "aac");
+    pcm_.resize(kAacFramesPerPacket * channels);
+    return true;
+  }
+
+  bool BuildDecodedSampleBuffer(const scoped_refptr<InputBuffer>& input_buffer,
+                                int64_t media_time_offset,
+                                CMSampleBufferRef* sample_buffer,
+                                size_t* frames_in_buffer) {
+    const int channels = audio_stream_info_.number_of_channels;
+    const int64_t timestamp = input_buffer->timestamp() + media_time_offset;
+    if (input_buffer->size() <= kADTSHeaderSize) {
+      return WrapPcm(0, timestamp, sample_buffer, frames_in_buffer);
+    }
+    InputPacket input;
+    input.data = input_buffer->data() + kADTSHeaderSize;
+    input.size = input_buffer->size() - kADTSHeaderSize;
+    input.description.mDataByteSize = input.size;
+
+    AudioBufferList output;
+    output.mNumberBuffers = 1;
+    output.mBuffers[0].mNumberChannels = channels;
+    output.mBuffers[0].mData = pcm_.data();
+    output.mBuffers[0].mDataByteSize =
+        static_cast<UInt32>(pcm_.size() * sizeof(float));
+    UInt32 frames = kAacFramesPerPacket;
+    OSStatus status = AudioConverterFillComplexBuffer(
+        converter_, ProvideInput, &input, &frames, &output, NULL);
+    if (status != 0) {
+      RecordOSError("DecodeAac", status);
+      return false;
+    }
+    effects_->Process(pcm_.data(), frames);
+    return WrapPcm(frames, timestamp, sample_buffer, frames_in_buffer);
+  }
+
+  // Wraps the first |frames| frames of |pcm_|. With no frame (empty packet or
+  // decoder priming), one packet of silence keeps the timeline continuous.
+  bool WrapPcm(UInt32 frames,
+               int64_t timestamp,
+               CMSampleBufferRef* sample_buffer,
+               size_t* frames_in_buffer) {
+    const int channels = audio_stream_info_.number_of_channels;
+    if (frames == 0) {
+      frames = kAacFramesPerPacket;
+      std::fill(pcm_.begin(), pcm_.end(), 0.f);
+    }
+    const char* failed_action = nullptr;
+    OSStatus status = CreatePcmSampleBuffer(
+        format_description_, pcm_.data(), frames * channels * sizeof(float),
+        frames, timestamp, sample_buffer, &failed_action);
+    if (status != 0) {
+      RecordOSError(failed_action, status);
+      return false;
+    }
+    *frames_in_buffer = frames;
+    return true;
+  }
+
+  CMAudioFormatDescriptionRef format_description_ = nullptr;
+  // Set when the AAC is decoded here (effects on), null on the compressed
+  // path.
+  AudioConverterRef converter_ = nullptr;
+  std::unique_ptr<PcmEffects> effects_;
+  std::vector<float> pcm_;
 };
 
 typedef struct {
@@ -127,19 +382,9 @@ class OpusAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
  public:
   explicit OpusAVSampleBufferBuilder(const AudioStreamInfo& audio_stream_info)
       : AVAudioSampleBufferBuilder(audio_stream_info) {
-    AudioStreamBasicDescription input_format = {0};
-    input_format.mSampleRate = audio_stream_info_.samples_per_second;
-    input_format.mFormatID = kAudioFormatLinearPCM;
-    input_format.mFormatFlags = kAudioFormatFlagIsFloat;
-    input_format.mBitsPerChannel =
-        8 * GetBytesPerSample(kSbMediaAudioSampleTypeFloat32);
-    input_format.mChannelsPerFrame = audio_stream_info_.number_of_channels;
-    input_format.mBytesPerFrame =
-        audio_stream_info_.number_of_channels *
-        GetBytesPerSample(kSbMediaAudioSampleTypeFloat32);
-    input_format.mFramesPerPacket = 1;
-    input_format.mBytesPerPacket =
-        input_format.mBytesPerFrame * input_format.mFramesPerPacket;
+    AudioStreamBasicDescription input_format =
+        FloatPcmFormat(audio_stream_info_.number_of_channels,
+                       audio_stream_info_.samples_per_second);
 
     AudioChannelLayout channel_layout = {0};
     channel_layout.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo;
@@ -164,21 +409,14 @@ class OpusAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
     // TizenTube: Opus is decoded here to PCM before AVSampleBufferAudioRenderer,
     // so this is where the audio effects (EQ, harmonics, dynamics...) of the
     // Android version can run on Apple TV.
-    audio_enhancer_ = std::make_unique<AudioEnhancer>(
+    effects_ = std::make_unique<PcmEffects>(
         audio_stream_info_.number_of_channels,
-        audio_stream_info_.samples_per_second);
-    TizenTubeDebugStats::ReportAudioPath(
-        "PCM (AVSampleBufferAudioRenderer)",
-        std::to_string(audio_stream_info_.number_of_channels) + " ch, " +
-            std::to_string(audio_stream_info_.samples_per_second) + " Hz",
-        "opus");
+        audio_stream_info_.samples_per_second, "opus");
   }
 
   void Reset() override {
     AVAudioSampleBufferBuilder::Reset();
-    if (audio_enhancer_) {
-      audio_enhancer_->Reset();
-    }
+    effects_->Reset();
   }
 
   ~OpusAVSampleBufferBuilder() override {
@@ -219,54 +457,17 @@ class OpusAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
 
     SB_DCHECK(decoded_frames == frams_size);
 
-    if (audio_enhancer_ && decoded_frames > 0) {
-      float* pcm = reinterpret_cast<float*>(decoded_audio.data());
-      const int samples = decoded_frames * audio_stream_info_.number_of_channels;
-      const bool measure = TizenTubeDebugStats::IsEnabled();
-      float peak_in = 0;
-      int64_t start_ns = 0;
-      if (measure) {
-        peak_in = TizenTubeDebugStats::Peak(pcm, samples);
-        start_ns = TizenTubeDebugStats::MonotonicNowNs();
-      }
-      audio_enhancer_->Process(pcm, decoded_frames,
-                               GetAudioEnhancerSettings());
-      int limited_frames = 0;
-      float limiter_min_gain = 1.f;
-      audio_enhancer_->TakeLimiterStats(&limited_frames, &limiter_min_gain);
-      if (measure) {
-        TizenTubeDebugStats::ReportAudioProcessing(
-            peak_in, TizenTubeDebugStats::Peak(pcm, samples),
-            TizenTubeDebugStats::MonotonicNowNs() - start_ns,
-            decoded_frames, audio_stream_info_.samples_per_second,
-            limited_frames, limiter_min_gain);
-      }
-    }
+    effects_->Process(reinterpret_cast<float*>(decoded_audio.data()),
+                      decoded_frames);
 
-    CMBlockBufferRef block;
-    OSStatus status = CMBlockBufferCreateWithMemoryBlock(
-        NULL, NULL, decoded_audio.size_in_bytes(), NULL, NULL, 0,
-        decoded_audio.size_in_bytes(), 0, &block);
+    const char* failed_action = nullptr;
+    OSStatus status = CreatePcmSampleBuffer(
+        format_description_, decoded_audio.data(),
+        decoded_audio.size_in_bytes(), decoded_frames,
+        input_buffer->timestamp() + media_time_offset, sample_buffer,
+        &failed_action);
     if (status != 0) {
-      RecordOSError("BlockBufferCreate", status);
-      return false;
-    }
-
-    status = CMBlockBufferReplaceDataBytes(decoded_audio.data(), block, 0,
-                                           decoded_audio.size_in_bytes());
-    if (status != 0) {
-      RecordOSError("BlockCopyData", status);
-      CFRelease(block);
-      return false;
-    }
-
-    status = CMAudioSampleBufferCreateWithPacketDescriptions(
-        NULL, block, true, NULL, NULL, format_description_, decoded_frames,
-        CMTimeMake(input_buffer->timestamp() + media_time_offset, 1000000),
-        NULL, sample_buffer);
-    CFRelease(block);
-    if (status != 0) {
-      RecordOSError("CreateSampleBuffer", status);
+      RecordOSError(failed_action, status);
       return false;
     }
     *frames_in_buffer = decoded_frames;
@@ -276,7 +477,7 @@ class OpusAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
  private:
   CMAudioFormatDescriptionRef format_description_ = {0};
   OpusMSDecoder* opus_decoder_ = nullptr;
-  std::unique_ptr<AudioEnhancer> audio_enhancer_;
+  std::unique_ptr<PcmEffects> effects_;
 };
 
 const int kAc3FramesPerPacket = 1536;
