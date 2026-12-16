@@ -106,7 +106,7 @@ jobs:
                 # Push to main: release the version in BUILD.gn if it has no
                 # tag yet, otherwise build nothing.
                 platforms="none"
-                # cobalt/android/BUILD.gn held the version before v2.2.0.
+                # cobalt/android/BUILD.gn held the version before v2.3.0.
                 version=""
                 for file in cobalt/build/tizentube_version.gni cobalt/android/BUILD.gn; do
                   gn=$(gh api "repos/${GITHUB_REPOSITORY}/contents/${file}?ref=${SHA}" \
@@ -280,7 +280,7 @@ jobs:
           set -euo pipefail
           # Release assets:
           # - TizenTubeCobalt-vX.Y.Z.apk, the universal APK, which the in-app
-          #   updater of v2.2.0 and later downloads (ReleaseVersions.pickAsset);
+          #   updater of v2.3.0 and later downloads (ReleaseVersions.pickAsset);
           # - two copies of it under the names that the updaters of v2.1.x
           #   and earlier look for ("-arm.apk" for 32-bit, "-arm64.apk" for
           #   64-bit), so that those versions update too. Set

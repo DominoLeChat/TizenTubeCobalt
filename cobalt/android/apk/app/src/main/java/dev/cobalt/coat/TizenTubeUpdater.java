@@ -312,7 +312,7 @@ public final class TizenTubeUpdater {
       JSONObject asset = assets.getJSONObject(index);
       String url = asset.getString("browser_download_url");
       long size = asset.optLong("size", -1);
-      // The universal APK (32 and 64-bit) since v2.2.0, one APK per architecture before.
+      // The universal APK (32 and 64-bit) since v2.3.0, one APK per architecture before.
       String flavor =
           ReleaseVersions.isUniversalApk(asset.optString("name", ""))
               ? "universal"

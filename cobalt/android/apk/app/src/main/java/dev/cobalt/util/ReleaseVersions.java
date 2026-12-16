@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
 /**
  * Release tag and APK asset rules of the TizenTube Cobalt in-app updater.
  *
- * <p>Releases are tagged vMAJOR.MINOR.PATCH. Since v2.2.0 they carry one universal APK for 32-bit
+ * <p>Releases are tagged vMAJOR.MINOR.PATCH. Since v2.3.0 they carry one universal APK for 32-bit
  * and 64-bit ARM, TizenTubeCobalt-vX.Y.Z.apk, plus copies of it named like the per-architecture
  * APKs of earlier releases (TizenTubeCobalt-vX.Y.Z-arm.apk and -arm64.apk) for the updaters of
  * v2.1.x, see .github/workflows/tizentube_apk.yaml. No Android dependency, so the rules are unit
@@ -75,12 +75,12 @@ public final class ReleaseVersions {
     return v[0] * 10000L + v[1] * 100L + v[2];
   }
 
-  /** Per-architecture APK names of releases before v2.2.0 (and their copies since). */
+  /** Per-architecture APK names of releases before v2.3.0 (and their copies since). */
   private static final Pattern ARCH_APK = Pattern.compile("-(arm|arm64|x86|x86_64)\\.apk$");
 
   /**
    * Returns the index of the APK to install from {@code assetNames}, or -1: the universal APK
-   * when the release has one, otherwise (releases before v2.2.0) the APK of the running
+   * when the release has one, otherwise (releases before v2.3.0) the APK of the running
    * architecture.
    *
    * <p>At each install Android picks, from the universal APK, the libraries of the device's
