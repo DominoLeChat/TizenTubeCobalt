@@ -42,4 +42,10 @@ interface H5vccTizenTube {
   // third_party/blink/renderer/core/dom/tizentube_launcher_script.h): the
   // Top Shelf carousel on Apple TV, a home screen channel on Android TV.
   void SetLauncherRecommendations(DOMString json);
+  // "Upscale vidéo": upscales decoded video to the screen resolution with the
+  // platform's super-resolution scaler. IsVideoUpscaleSupported() is false
+  // where the app can't (Android TV, where MediaCodec draws straight to the
+  // screen; NVIDIA SHIELD has its own AI upscaling for that).
+  void SetVideoUpscale(boolean enabled);
+  boolean IsVideoUpscaleSupported();
 };

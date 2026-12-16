@@ -53,6 +53,10 @@ class TizenTubeDebugStats {
   static void ReportVideoPipeline(const std::string& codec,
                                   const std::string& output_mode,
                                   bool tunnel_mode);
+  // What the video upscaler does with the playing video, e.g.
+  // "1280×720 → 2560×1440 (x2, 3,1 ms/image)" or why it does nothing.
+  // Empty when the platform has no upscaler.
+  static void ReportVideoUpscale(const std::string& status);
 
   // One buffer of PCM audio went through the audio effects: its peak level
   // before and after them (linear, 1.0 = 0 dBFS), how long the processing

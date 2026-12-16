@@ -49,6 +49,7 @@ struct State {
   std::string video_codec;
   std::string video_output_mode;
   bool video_tunnel = false;
+  std::string video_upscale;
 
   // Audio processing since the last ToJson().
   float peak_in = 0;
@@ -423,6 +424,13 @@ void TizenTubeDebugStats::ReportVideoPipeline(const std::string& codec,
 }
 
 // static
+void TizenTubeDebugStats::ReportVideoUpscale(const std::string& status) {
+  State& state = GetState();
+  std::lock_guard lock(state.mutex);
+  state.video_upscale = status;
+}
+
+// static
 void TizenTubeDebugStats::ReportAudioProcessing(float peak_in,
                                                 float peak_out,
                                                 int64_t processing_ns,
@@ -617,6 +625,10 @@ std::string TizenTubeDebugStats::ToJson(const std::string& effects_settings) {
       AppendString(&out, state.video_output_mode);
       AppendKey(&out, "tunnel", &video_first);
       out.append(state.video_tunnel ? "true" : "false");
+      if (!state.video_upscale.empty()) {
+        AppendKey(&out, "upscale", &video_first);
+        AppendString(&out, state.video_upscale);
+      }
       AppendKey(&out, "syncFrames", &video_first);
       AppendNumber(&out, static_cast<double>(state.av_frames), 0);
       if (state.av_frames > 0) {
