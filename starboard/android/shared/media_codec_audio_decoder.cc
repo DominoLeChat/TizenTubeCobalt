@@ -21,6 +21,7 @@
 #include "starboard/audio_sink.h"
 #include "starboard/common/check_op.h"
 #include "starboard/common/log.h"
+#include "starboard/shared/starboard/player/filter/tizentube_debug_stats.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 // Can be locally set to |1| for verbose audio decoding.  Verbose audio
@@ -133,6 +134,34 @@ void MediaCodecAudioDecoder::Decode(const InputBuffers& input_buffers,
   SB_DCHECK(media_decoder_);
 
   audio_frame_discarder_.OnInputBuffers(input_buffers);
+
+  // TizenTube debug overlay: the real bitrate of the compressed audio.
+  if (TizenTubeDebugStats::IsEnabled() && !input_buffers.empty()) {
+    for (const auto& input_buffer : input_buffers) {
+      TizenTubeDebugStats::ReportEncodedAudio(input_buffer->size(),
+                                              input_buffer->timestamp());
+    }
+    // What the stream itself says: Opus mode and bandwidth (per packet), AAC
+    // profile.
+    const auto& first = input_buffers.front();
+    if (audio_stream_info_.codec == kSbMediaAudioCodecOpus &&
+        first->size() > 0) {
+      const int toc = first->data()[0] & ~0x3;
+      if (toc != described_toc_) {
+        described_toc_ = toc;
+        TizenTubeDebugStats::ReportAudioCodecDetail(
+            "Opus " +
+            TizenTubeDebugStats::DescribeOpusToc(static_cast<uint8_t>(toc)));
+      }
+    } else if (audio_stream_info_.codec == kSbMediaAudioCodecAac &&
+               described_toc_ < 0) {
+      described_toc_ = 0;
+      std::string profile = TizenTubeDebugStats::DescribeAacConfig(
+          audio_stream_info_.audio_specific_config);
+      TizenTubeDebugStats::ReportAudioCodecDetail(profile.empty() ? "AAC"
+                                                                  : profile);
+    }
+  }
 
 #if STARBOARD_ANDROID_SHARED_AUDIO_DECODER_VERBOSE
   for (const auto& input_buffer : input_buffers) {

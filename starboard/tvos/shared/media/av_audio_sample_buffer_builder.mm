@@ -37,6 +37,42 @@ constexpr AudioFormatID kAudioFormatMPEG4QAAC =
 constexpr int kAacFramesPerPacket = 1024;
 constexpr int kADTSHeaderSize = 7;
 
+// TizenTube debug overlay: where the sound goes (HDMI, AirPlay, Bluetooth
+// headphones...), at which sample rate and with how many channels. A
+// Bluetooth output re-encodes the audio (AAC for AirPods), whatever the
+// quality of the stream.
+void ReportAudioRoute() {
+  @autoreleasepool {
+    AVAudioSession* session = [AVAudioSession sharedInstance];
+    NSMutableArray<NSString*>* outputs = [NSMutableArray array];
+    for (AVAudioSessionPortDescription* port in session.currentRoute
+             .outputs) {
+      NSString* type = port.portType;
+      NSString* kind = type;
+      if ([type isEqualToString:AVAudioSessionPortHDMI]) {
+        kind = @"HDMI";
+      } else if ([type isEqualToString:AVAudioSessionPortAirPlay]) {
+        kind = @"AirPlay";
+      } else if ([type isEqualToString:AVAudioSessionPortBluetoothA2DP] ||
+                 [type isEqualToString:AVAudioSessionPortBluetoothLE] ||
+                 [type isEqualToString:AVAudioSessionPortBluetoothHFP]) {
+        kind = @"Bluetooth";
+      } else if ([type isEqualToString:AVAudioSessionPortUSBAudio]) {
+        kind = @"USB";
+      }
+      [outputs addObject:[NSString stringWithFormat:@"%@ (%@)", kind,
+                                                    port.portName ?: @"?"]];
+    }
+    NSString* text = [NSString
+        stringWithFormat:@"%@ · %.0f Hz · %ld canaux",
+                         outputs.count ? [outputs componentsJoinedByString:@", "]
+                                       : @"?",
+                         session.sampleRate,
+                         static_cast<long>(session.outputNumberOfChannels)];
+    TizenTubeDebugStats::ReportAudioOutput(text.UTF8String ?: "");
+  }
+}
+
 // TizenTube: runs the audio effects (EQ, harmonics, dynamics... shared with
 // the Android version) on decoded float PCM, then wraps it into a sample
 // buffer for AVSampleBufferAudioRenderer. Used by every builder that decodes
@@ -51,6 +87,7 @@ class PcmEffects {
         std::to_string(channels) + " ch, " + std::to_string(sample_rate) +
             " Hz",
         codec_name);
+    ReportAudioRoute();
   }
 
   void Reset() { enhancer_->Reset(); }
@@ -64,6 +101,9 @@ class PcmEffects {
     float peak_in = 0;
     int64_t start_ns = 0;
     if (measure) {
+      // Bandwidth of the decoded stream, before the effects can add treble.
+      TizenTubeDebugStats::AnalyzeAudio(false, pcm, frames, channels_,
+                                        sample_rate_);
       peak_in = TizenTubeDebugStats::Peak(pcm, samples);
       start_ns = TizenTubeDebugStats::MonotonicNowNs();
     }
@@ -76,6 +116,8 @@ class PcmEffects {
           peak_in, TizenTubeDebugStats::Peak(pcm, samples),
           TizenTubeDebugStats::MonotonicNowNs() - start_ns, frames,
           sample_rate_, limited_frames, limiter_min_gain);
+      TizenTubeDebugStats::AnalyzeAudio(true, pcm, frames, channels_,
+                                        sample_rate_);
     }
   }
 
@@ -144,6 +186,14 @@ class AacAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
         audio_stream_info.number_of_channels <= 2 && CreateDecoder()) {
       return;
     }
+    TizenTubeDebugStats::ReportAudioPath(
+        std::string("compressé → AVSampleBufferAudioRenderer") +
+            (is_encrypted ? " (chiffré)" : ""),
+        std::to_string(audio_stream_info.number_of_channels) + " ch, " +
+            std::to_string(audio_stream_info.samples_per_second) + " Hz",
+        "aac");
+    ReportAacProfile(audio_stream_info);
+    ReportAudioRoute();
     AudioStreamBasicDescription input_format = {0};
     input_format.mSampleRate = audio_stream_info.samples_per_second;
     input_format.mFormatID =
@@ -198,6 +248,10 @@ class AacAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
                                       sample_buffer, frames_in_buffer);
     }
 
+    if (TizenTubeDebugStats::IsEnabled()) {
+      TizenTubeDebugStats::ReportEncodedAudio(
+          input_buffer->size() - kADTSHeaderSize, input_buffer->timestamp());
+    }
     CMBlockBufferRef block;
     // TODO: Avoid releasing |input_buffer| before |sample_buffer| is released,
     // the internal data may be still in use.
@@ -229,6 +283,15 @@ class AacAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
   }
 
  private:
+  // AAC-LC (YouTube's itag 140) or HE-AAC (itag 139, ~48 kb/s, its treble
+  // rebuilt by SBR), from the stream's AudioSpecificConfig.
+  static void ReportAacProfile(const AudioStreamInfo& audio_stream_info) {
+    std::string profile = TizenTubeDebugStats::DescribeAacConfig(
+        audio_stream_info.audio_specific_config);
+    TizenTubeDebugStats::ReportAudioCodecDetail(profile.empty() ? "AAC"
+                                                                : profile);
+  }
+
   struct InputPacket {
     const uint8_t* data = nullptr;
     UInt32 size = 0;
@@ -294,6 +357,7 @@ class AacAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
       return false;
     }
     effects_ = std::make_unique<PcmEffects>(channels, rate, "aac");
+    ReportAacProfile(audio_stream_info_);
     pcm_.resize(kAacFramesPerPacket * channels);
     return true;
   }
@@ -311,6 +375,10 @@ class AacAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
     input.data = input_buffer->data() + kADTSHeaderSize;
     input.size = input_buffer->size() - kADTSHeaderSize;
     input.description.mDataByteSize = input.size;
+    if (TizenTubeDebugStats::IsEnabled()) {
+      TizenTubeDebugStats::ReportEncodedAudio(input.size,
+                                              input_buffer->timestamp());
+    }
 
     AudioBufferList output;
     output.mNumberBuffers = 1;
@@ -417,6 +485,7 @@ class OpusAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
   void Reset() override {
     AVAudioSampleBufferBuilder::Reset();
     effects_->Reset();
+    last_toc_ = -1;
   }
 
   ~OpusAVSampleBufferBuilder() override {
@@ -437,6 +506,20 @@ class OpusAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
     SB_DCHECK(!error_occurred_);
     SB_DCHECK(input_buffer->audio_stream_info().codec ==
               kSbMediaAudioCodecOpus);
+
+    if (TizenTubeDebugStats::IsEnabled() && input_buffer->size() > 0) {
+      // The real bitrate, and what the encoder chose for this packet (mode,
+      // audio bandwidth, frame length), from its first (TOC) byte.
+      TizenTubeDebugStats::ReportEncodedAudio(input_buffer->size(),
+                                              input_buffer->timestamp());
+      const int toc = input_buffer->data()[0] & ~0x3;
+      if (toc != last_toc_) {
+        last_toc_ = toc;
+        TizenTubeDebugStats::ReportAudioCodecDetail(
+            "Opus " +
+            TizenTubeDebugStats::DescribeOpusToc(static_cast<uint8_t>(toc)));
+      }
+    }
 
     int frames_in_packet =
         opus_packet_get_nb_frames(input_buffer->data(), input_buffer->size());
@@ -477,6 +560,9 @@ class OpusAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
  private:
   CMAudioFormatDescriptionRef format_description_ = {0};
   OpusMSDecoder* opus_decoder_ = nullptr;
+  // TOC byte (without its frame count code) of the last packet described in
+  // the overlay.
+  int last_toc_ = -1;
   std::unique_ptr<PcmEffects> effects_;
 };
 
@@ -494,6 +580,13 @@ class Ac3AVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
       SB_DCHECK(audio_stream_info.codec == kSbMediaAudioCodecEac3);
       input_format.mFormatID = kAudioFormatEnhancedAC3;
     }
+    // TizenTube debug overlay: Dolby is played as is, without the effects.
+    TizenTubeDebugStats::ReportAudioPath(
+        "compressé → AVSampleBufferAudioRenderer (Dolby, sans effets)",
+        std::to_string(audio_stream_info.number_of_channels) + " ch, " +
+            std::to_string(audio_stream_info.samples_per_second) + " Hz",
+        audio_stream_info.codec == kSbMediaAudioCodecAc3 ? "ac3" : "eac3");
+    ReportAudioRoute();
     input_format.mSampleRate = audio_stream_info_.samples_per_second;
     input_format.mFormatFlags = kAudioFormatFlagIsFloat;
     input_format.mBitsPerChannel = 0;
@@ -535,6 +628,10 @@ class Ac3AVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
     SB_DCHECK(input_buffer->audio_stream_info().codec ==
               audio_stream_info_.codec);
 
+    if (TizenTubeDebugStats::IsEnabled()) {
+      TizenTubeDebugStats::ReportEncodedAudio(input_buffer->size(),
+                                              input_buffer->timestamp());
+    }
     CMBlockBufferRef block;
     // TODO: Avoid releasing |input_buffer| before |sample_buffer| is released,
     // the internal data may be still in use.

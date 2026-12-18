@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -50,6 +51,16 @@ struct State {
   std::string video_output_mode;
   bool video_tunnel = false;
   std::string video_upscale;
+  std::string audio_codec_detail;
+  std::string audio_output;
+
+  // Compressed audio given to the decoder: since the last ToJson(), and
+  // since the overlay was shown (or the playback started).
+  int64_t encoded_bytes = 0;
+  int64_t encoded_us = 0;
+  int64_t encoded_total_bytes = 0;
+  int64_t encoded_total_us = 0;
+  int64_t encoded_last_ts = -1;
 
   // Audio processing since the last ToJson().
   float peak_in = 0;
@@ -73,6 +84,24 @@ struct State {
 State& GetState() {
   static State* state = new State();
   return *state;
+}
+
+// Bandwidth of the decoded audio, before and after the effects. Their own
+// lock: the FFT runs on the audio thread and must not hold |State::mutex|.
+struct BandwidthState {
+  std::mutex mutex;
+  TizenTubeBandwidthMeter meters[2];
+};
+
+BandwidthState& GetBandwidthState() {
+  static BandwidthState* state = new BandwidthState();
+  return *state;
+}
+
+void ResetEncodedAudio(State* state) {
+  state->encoded_bytes = state->encoded_us = 0;
+  state->encoded_total_bytes = state->encoded_total_us = 0;
+  state->encoded_last_ts = -1;
 }
 
 // CPU use since the last ToJson(), with its own lock so that the media
@@ -381,6 +410,7 @@ void TizenTubeDebugStats::SetEnabled(bool enabled) {
     state.limited_seconds = 0;
     state.limiter_min_gain = 1;
     state.buffers = 0;
+    ResetEncodedAudio(&state);
   }
   enabled_.store(enabled, std::memory_order_relaxed);
 }
@@ -394,6 +424,170 @@ void TizenTubeDebugStats::ReportAudioPath(const std::string& path,
   state.audio_path = path;
   state.audio_format = format;
   state.audio_codec = codec;
+  // A new playback: its own bitrate. (Its decoder reports the codec detail,
+  // maybe before this.)
+  ResetEncodedAudio(&state);
+}
+
+// static
+void TizenTubeDebugStats::ReportEncodedAudio(int bytes, int64_t timestamp_us) {
+  if (bytes <= 0) {
+    return;
+  }
+  State& state = GetState();
+  std::lock_guard lock(state.mutex);
+  const int64_t previous_ts = state.encoded_last_ts;
+  const int64_t elapsed_us = timestamp_us - previous_ts;
+  state.encoded_last_ts = timestamp_us;
+  // A packet's bytes are counted over the time since the previous packet.
+  // After a seek or a gap (> 1 s, or backwards), counting starts again.
+  if (previous_ts < 0 || elapsed_us <= 0 || elapsed_us > 1'000'000) {
+    return;
+  }
+  state.encoded_bytes += bytes;
+  state.encoded_us += elapsed_us;
+  state.encoded_total_bytes += bytes;
+  state.encoded_total_us += elapsed_us;
+}
+
+// static
+void TizenTubeDebugStats::ReportAudioCodecDetail(const std::string& detail) {
+  State& state = GetState();
+  std::lock_guard lock(state.mutex);
+  state.audio_codec_detail = detail;
+}
+
+// static
+void TizenTubeDebugStats::ReportAudioOutput(const std::string& output) {
+  State& state = GetState();
+  std::lock_guard lock(state.mutex);
+  state.audio_output = output;
+}
+
+// static
+void TizenTubeDebugStats::AnalyzeAudio(bool after_effects,
+                                       const float* pcm,
+                                       int frames,
+                                       int channels,
+                                       int sample_rate) {
+  if (!pcm || frames <= 0 || channels <= 0 || sample_rate <= 0) {
+    return;
+  }
+  BandwidthState& state = GetBandwidthState();
+  std::lock_guard lock(state.mutex);
+  state.meters[after_effects ? 1 : 0].Add(pcm, frames, channels, sample_rate);
+}
+
+// static
+std::string TizenTubeDebugStats::DescribeAacConfig(
+    const std::vector<uint8_t>& config) {
+  // ISO 14496-3 AudioSpecificConfig, read bit by bit.
+  size_t position = 0;
+  const size_t total = config.size() * 8;
+  auto read = [&](int bits) -> int {
+    int value = 0;
+    for (int i = 0; i < bits; ++i, ++position) {
+      if (position >= total) {
+        return -1;
+      }
+      value = (value << 1) | ((config[position / 8] >> (7 - position % 8)) & 1);
+    }
+    return value;
+  };
+  auto read_object_type = [&]() -> int {
+    int type = read(5);
+    if (type == 31) {
+      int extension = read(6);
+      type = extension < 0 ? -1 : 32 + extension;
+    }
+    return type;
+  };
+  auto skip_frequency = [&]() -> bool {
+    int index = read(4);
+    return index >= 0 && (index != 15 || read(24) >= 0);
+  };
+  int type = read_object_type();
+  if (type < 0 || !skip_frequency() || read(4) < 0) {
+    return std::string();
+  }
+  bool sbr = false;
+  bool ps = false;
+  if (type == 5 || type == 29) {
+    // Explicit, hierarchical signaling: the extension sample rate, then the
+    // core's object type.
+    sbr = true;
+    ps = type == 29;
+    if (!skip_frequency()) {
+      return "HE-AAC";
+    }
+    type = read_object_type();
+  } else if (type == 2) {
+    // GASpecificConfig (frameLengthFlag, dependsOnCoreCoder, extensionFlag),
+    // then maybe the backward compatible SBR / PS signaling.
+    int frame_length = read(1);
+    int depends_on_core = read(1);
+    if (frame_length >= 0 && depends_on_core == 1) {
+      read(14);
+    }
+    read(1);
+    if (total - std::min(position, total) >= 16 && read(11) == 0x2b7 &&
+        read_object_type() == 5) {
+      sbr = read(1) == 1;
+      if (sbr && skip_frequency() && total - std::min(position, total) >= 12 &&
+          read(11) == 0x548) {
+        ps = read(1) == 1;
+      }
+    }
+  }
+  if (sbr) {
+    return ps ? "HE-AAC v2 (SBR+PS)" : "HE-AAC (SBR)";
+  }
+  switch (type) {
+    case 1:
+      return "AAC Main";
+    case 2:
+      return "AAC-LC";
+    case 4:
+      return "AAC-LTP";
+    case 42:
+      return "xHE-AAC (USAC)";
+    default:
+      return "AAC (type " + std::to_string(type) + ")";
+  }
+}
+
+// static
+std::string TizenTubeDebugStats::DescribeOpusToc(uint8_t toc) {
+  // RFC 6716 3.1: configurations 0-11 SILK, 12-15 hybrid, 16-31 CELT.
+  static const char* const kBandwidths[] = {"4 kHz", "6 kHz", "8 kHz",
+                                            "12 kHz", "20 kHz"};
+  static const char* const kFrameMs[] = {"2,5", "5", "10", "20", "40", "60"};
+  const int config = toc >> 3;
+  const char* mode;
+  int bandwidth;
+  int frame;  // Index in kFrameMs.
+  if (config < 12) {
+    mode = "SILK (voix)";
+    bandwidth = config / 4;
+    frame = 2 + config % 4;
+  } else if (config < 16) {
+    mode = "hybride";
+    bandwidth = 3 + (config - 12) / 2;
+    frame = 2 + config % 2;
+  } else {
+    mode = "CELT";
+    const int band = (config - 16) / 4;
+    bandwidth = band == 0 ? 0 : band + 1;
+    frame = config % 4;
+  }
+  std::string text = mode;
+  text += ", bande ";
+  text += kBandwidths[bandwidth];
+  text += ", trames de ";
+  text += kFrameMs[frame];
+  text += " ms";
+  text += (toc & 0x4) ? ", stéréo" : ", mono";
+  return text;
 }
 
 // static
@@ -568,6 +762,23 @@ std::string TizenTubeDebugStats::ToJson(const std::string& effects_settings) {
       AppendString(&out, effects_settings);
       AppendKey(&out, "effectDetail", &audio_first);
       AppendString(&out, state.audio_effect_detail);
+      AppendKey(&out, "codecDetail", &audio_first);
+      AppendString(&out, state.audio_codec_detail);
+      AppendKey(&out, "output", &audio_first);
+      AppendString(&out, state.audio_output);
+      // Real bitrate of the compressed audio, in kb/s: over the last second
+      // and since the overlay was shown.
+      if (state.encoded_us > 0) {
+        AppendKey(&out, "encodedKbps", &audio_first);
+        AppendNumber(&out, 8e3 * state.encoded_bytes / state.encoded_us, 1);
+      }
+      if (state.encoded_total_us > 0) {
+        AppendKey(&out, "encodedAvgKbps", &audio_first);
+        AppendNumber(
+            &out, 8e3 * state.encoded_total_bytes / state.encoded_total_us, 1);
+        AppendKey(&out, "encodedSeconds", &audio_first);
+        AppendNumber(&out, state.encoded_total_us / 1e6, 0);
+      }
       AppendKey(&out, "underflows", &audio_first);
       AppendNumber(&out, state.underflows.load(std::memory_order_relaxed), 0);
       AppendKey(&out, "buffers", &audio_first);
@@ -605,6 +816,7 @@ std::string TizenTubeDebugStats::ToJson(const std::string& effects_settings) {
     state.limited_seconds = 0;
     state.limiter_min_gain = 1;
     state.buffers = 0;
+    state.encoded_bytes = state.encoded_us = 0;
 
     // Video.
     AppendKey(&out, "video", &first);
@@ -647,6 +859,24 @@ std::string TizenTubeDebugStats::ToJson(const std::string& effects_settings) {
     }
   }
 
+  // Bandwidth of the decoded audio, before and after the effects.
+  {
+    BandwidthState& state = GetBandwidthState();
+    double bandwidth_in;
+    double bandwidth_out;
+    {
+      std::lock_guard lock(state.mutex);
+      bandwidth_in = state.meters[0].TakeBandwidthHz();
+      bandwidth_out = state.meters[1].TakeBandwidthHz();
+    }
+    AppendKey(&out, "bandwidth", &first);
+    out.append("{\"inHz\":");
+    AppendNumber(&out, bandwidth_in, 0);
+    out.append(",\"outHz\":");
+    AppendNumber(&out, bandwidth_out, 0);
+    out.append("}");
+  }
+
   // CPU and memory, from /proc and /sys.
   AppendKey(&out, "cpu", &first);
   AppendCpu(&out);
@@ -654,6 +884,123 @@ std::string TizenTubeDebugStats::ToJson(const std::string& effects_settings) {
   AppendMemory(&out);
   out.append("}");
   return out;
+}
+
+TizenTubeBandwidthMeter::TizenTubeBandwidthMeter()
+    : mono_(kFftSize), power_(kFftSize / 2) {}
+
+void TizenTubeBandwidthMeter::Add(const float* pcm,
+                                  int frames,
+                                  int channels,
+                                  int sample_rate) {
+  if (sample_rate != sample_rate_) {
+    sample_rate_ = sample_rate;
+    fill_ = skip_ = spectra_ = 0;
+    std::fill(power_.begin(), power_.end(), 0.0);
+  }
+  for (int i = 0; i < frames; ++i) {
+    if (skip_ > 0) {
+      --skip_;
+      continue;
+    }
+    float sum = 0;
+    for (int c = 0; c < channels; ++c) {
+      sum += pcm[i * channels + c];
+    }
+    mono_[fill_++] = sum / channels;
+    if (fill_ == kFftSize) {
+      Analyze();
+      fill_ = 0;
+      // About 3 spectra a second: enough, and nearly free.
+      skip_ = sample_rate / 4;
+    }
+  }
+}
+
+void TizenTubeBandwidthMeter::Analyze() {
+  // Hann window, then an in-place radix-2 FFT.
+  static const std::vector<double>* window = [] {
+    auto* values = new std::vector<double>(kFftSize);
+    for (int i = 0; i < kFftSize; ++i) {
+      (*values)[i] = 0.5 - 0.5 * std::cos(2 * M_PI * i / (kFftSize - 1));
+    }
+    return values;
+  }();
+  std::vector<std::complex<double>> x(kFftSize);
+  for (int i = 0; i < kFftSize; ++i) {
+    x[i] = mono_[i] * (*window)[i];
+  }
+  for (int i = 1, j = 0; i < kFftSize; ++i) {
+    int bit = kFftSize >> 1;
+    for (; j & bit; bit >>= 1) {
+      j ^= bit;
+    }
+    j ^= bit;
+    if (i < j) {
+      std::swap(x[i], x[j]);
+    }
+  }
+  for (int length = 2; length <= kFftSize; length <<= 1) {
+    const std::complex<double> step(std::cos(-2 * M_PI / length),
+                                    std::sin(-2 * M_PI / length));
+    for (int i = 0; i < kFftSize; i += length) {
+      std::complex<double> w(1, 0);
+      for (int k = 0; k < length / 2; ++k) {
+        const std::complex<double> u = x[i + k];
+        const std::complex<double> v = x[i + k + length / 2] * w;
+        x[i + k] = u + v;
+        x[i + k + length / 2] = u - v;
+        w *= step;
+      }
+    }
+  }
+  for (int k = 0; k < kFftSize / 2; ++k) {
+    power_[k] += std::norm(x[k]);
+  }
+  ++spectra_;
+}
+
+double TizenTubeBandwidthMeter::TakeBandwidthHz() {
+  if (spectra_ == 0 || sample_rate_ <= 0) {
+    return -1;
+  }
+  // Bands of 16 bins (~190 Hz at 48 kHz), in dB.
+  constexpr int kBinsPerBand = 16;
+  constexpr int kBands = kFftSize / 2 / kBinsPerBand;
+  // Within 70 dB of the loudest band: measured on music, Opus (48 to 160 kb/s)
+  // gives ~20.3 kHz, AAC 128 kb/s ~17.4 kHz, hi-res masters 21-24 kHz.
+  constexpr double kRangeDb = 70;
+  // Quieter than this (dB, relative to a full scale sine's band) is silence.
+  constexpr double kSilenceDb = 40;
+  const double band_hz =
+      static_cast<double>(sample_rate_) / kFftSize * kBinsPerBand;
+  double levels[kBands];
+  double loudest = -400;
+  for (int b = 0; b < kBands; ++b) {
+    double sum = 0;
+    for (int k = 0; k < kBinsPerBand; ++k) {
+      sum += power_[b * kBinsPerBand + k];
+    }
+    levels[b] = 10 * std::log10(sum / spectra_ + 1e-30);
+    const double center = (b + 0.5) * band_hz;
+    if (center > 100 && center < 20000) {
+      loudest = std::max(loudest, levels[b]);
+    }
+  }
+  spectra_ = 0;
+  std::fill(power_.begin(), power_.end(), 0.0);
+  // A full scale sine gives |X|^2 ~ (N/4)^2 in its bin, so ~66 dB here.
+  if (loudest < 20 * std::log10(kFftSize / 4.0) - kSilenceDb - 30) {
+    return -1;
+  }
+  // The highest pair of neighbouring bands above the threshold (one band
+  // alone may be a stray artifact).
+  for (int b = kBands - 1; b >= 1; --b) {
+    if (levels[b] > loudest - kRangeDb && levels[b - 1] > loudest - kRangeDb) {
+      return (b + 1) * band_hz;
+    }
+  }
+  return -1;
 }
 
 }  // namespace starboard

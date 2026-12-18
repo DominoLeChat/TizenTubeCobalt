@@ -31,6 +31,7 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace starboard {
 
@@ -81,6 +82,24 @@ class TizenTubeDebugStats {
   // The PCM audio sink ran out of audio while playing (a dropout).
   static void ReportAudioUnderflow();
 
+  // One compressed audio packet of |bytes| bytes, at |timestamp_us| (media
+  // time), was given to the decoder: the real bitrate of the audio played,
+  // whatever YouTube announces. Only call when IsEnabled().
+  static void ReportEncodedAudio(int bytes, int64_t timestamp_us);
+  // What the compressed stream itself says, e.g. "AAC-LC" or "Opus CELT,
+  // bande 20 kHz, trames de 20 ms".
+  static void ReportAudioCodecDetail(const std::string& detail);
+  // Where the sound goes, e.g. "HDMI (LG TV), 48000 Hz, 2 canaux".
+  static void ReportAudioOutput(const std::string& output);
+  // Decoded PCM (interleaved float), before (|after_effects| false) or after
+  // the audio effects: measures its bandwidth, the highest frequency that
+  // has content (a lossy codec cuts above it). Only call when IsEnabled().
+  static void AnalyzeAudio(bool after_effects,
+                           const float* pcm,
+                           int frames,
+                           int channels,
+                           int sample_rate);
+
   // Helpers for the measurements above.
   static float Peak(const float* samples, int count);
   static int64_t MonotonicNowNs();
@@ -94,6 +113,13 @@ class TizenTubeDebugStats {
   // describes the time since the previous one.
   static std::string ToJson(const std::string& effects_settings);
 
+  // The profile in an AAC AudioSpecificConfig: "AAC-LC", "HE-AAC (SBR)",
+  // "HE-AAC v2 (SBR+PS)"..., empty if it cannot be read.
+  static std::string DescribeAacConfig(const std::vector<uint8_t>& config);
+  // The Opus packet's first (TOC) byte in words, e.g. "CELT, bande 20 kHz,
+  // trames de 20 ms".
+  static std::string DescribeOpusToc(uint8_t toc);
+
   // Exposed for tests.
   static std::string EscapeJson(const std::string& value);
   // Linear level to dBFS, -120 for silence.
@@ -101,6 +127,34 @@ class TizenTubeDebugStats {
 
  private:
   static std::atomic<bool> enabled_;
+};
+
+// Bandwidth of an audio signal: the highest frequency with content, from a
+// few spectra a second (4096-point FFT of the channels' mix, ~3 per second).
+// Lossy codecs cut the treble above a frequency that depends on the codec and
+// bitrate (AAC 128 kb/s ~17 kHz, Opus ~20 kHz, HE-AAC decoded without its
+// SBR layer ~11 kHz). Not thread-safe.
+class TizenTubeBandwidthMeter {
+ public:
+  static constexpr int kFftSize = 4096;
+
+  TizenTubeBandwidthMeter();
+
+  void Add(const float* pcm, int frames, int channels, int sample_rate);
+  // Highest frequency (Hz) within 70 dB of the loudest part of the spectrum,
+  // over the audio added since the previous call, or -1 without a
+  // measurement (no full spectrum yet, or silence). Starts a new measurement.
+  double TakeBandwidthHz();
+
+ private:
+  void Analyze();
+
+  int sample_rate_ = 0;
+  int fill_ = 0;
+  int skip_ = 0;
+  int spectra_ = 0;
+  std::vector<float> mono_;
+  std::vector<double> power_;
 };
 
 }  // namespace starboard

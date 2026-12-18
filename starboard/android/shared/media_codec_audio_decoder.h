@@ -85,6 +85,9 @@ class MediaCodecAudioDecoder : public AudioDecoder,
   void ReportError(SbPlayerError error, const std::string& error_message);
 
   const AudioStreamInfo audio_stream_info_;
+  // TizenTube debug overlay: the codec detail last reported (Opus TOC byte
+  // without its frame count code, 0 once the AAC profile is reported).
+  int described_toc_ = -1;
   const SbMediaAudioSampleType sample_type_;
   const bool enable_flush_during_seek_;
 

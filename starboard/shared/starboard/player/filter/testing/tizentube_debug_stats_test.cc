@@ -14,7 +14,11 @@
 
 #include "starboard/shared/starboard/player/filter/tizentube_debug_stats.h"
 
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
 #include <string>
+#include <vector>
 
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -109,6 +113,171 @@ TEST(TizenTubeDebugStatsTest, ReportsPictureVsSoundOffset) {
   json = TizenTubeDebugStats::ToJson("");
   EXPECT_TRUE(Contains(json, "\"syncFrames\":0"));
   EXPECT_FALSE(Contains(json, "avOffsetMs"));
+  TizenTubeDebugStats::SetEnabled(false);
+}
+
+TEST(TizenTubeDebugStatsTest, MeasuresRealAudioBitrate) {
+  TizenTubeDebugStats::SetEnabled(true);
+  TizenTubeDebugStats::ReportAudioPath("PCM", "2 ch, 48000 Hz", "opus");
+  // 20 ms Opus packets of 400 bytes = 160 kb/s.
+  for (int i = 0; i < 100; ++i) {
+    TizenTubeDebugStats::ReportEncodedAudio(400, i * 20'000);
+  }
+  std::string json = TizenTubeDebugStats::ToJson("");
+  EXPECT_TRUE(Contains(json, "\"encodedKbps\":160.0")) << json;
+  EXPECT_TRUE(Contains(json, "\"encodedAvgKbps\":160.0")) << json;
+
+  // A seek (backwards, then forwards by minutes) is not counted as audio,
+  // and the next second only has 64 kb/s packets.
+  TizenTubeDebugStats::ReportEncodedAudio(160, 0);
+  TizenTubeDebugStats::ReportEncodedAudio(160, 300'000'000);
+  for (int i = 1; i <= 50; ++i) {
+    TizenTubeDebugStats::ReportEncodedAudio(160, 300'000'000 + i * 20'000);
+  }
+  json = TizenTubeDebugStats::ToJson("");
+  EXPECT_TRUE(Contains(json, "\"encodedKbps\":64.0")) << json;
+  // (99 x 400 + 50 x 160 bytes) over 1.98 + 1 s.
+  EXPECT_TRUE(Contains(json, "\"encodedAvgKbps\":127.8")) << json;
+
+  // A new playback starts from scratch.
+  TizenTubeDebugStats::ReportAudioPath("PCM", "2 ch, 48000 Hz", "aac");
+  json = TizenTubeDebugStats::ToJson("");
+  EXPECT_FALSE(Contains(json, "encodedAvgKbps")) << json;
+  TizenTubeDebugStats::SetEnabled(false);
+}
+
+// Writes an AudioSpecificConfig bit by bit.
+class BitWriter {
+ public:
+  void Write(int value, int bits) {
+    for (int i = bits - 1; i >= 0; --i) {
+      if (count_ % 8 == 0) {
+        bytes_.push_back(0);
+      }
+      if ((value >> i) & 1) {
+        bytes_.back() |= 0x80 >> (count_ % 8);
+      }
+      ++count_;
+    }
+  }
+  const std::vector<uint8_t>& bytes() const { return bytes_; }
+
+ private:
+  std::vector<uint8_t> bytes_;
+  int count_ = 0;
+};
+
+TEST(TizenTubeDebugStatsTest, DescribesAacProfiles) {
+  // YouTube's itag 140: AAC-LC, 44.1 kHz, stereo.
+  EXPECT_EQ(TizenTubeDebugStats::DescribeAacConfig({0x12, 0x10}), "AAC-LC");
+
+  // Explicit HE-AAC (object type 5), 22.05 kHz core, 44.1 kHz output.
+  BitWriter explicit_sbr;
+  explicit_sbr.Write(5, 5);
+  explicit_sbr.Write(7, 4);
+  explicit_sbr.Write(2, 4);
+  explicit_sbr.Write(4, 4);
+  explicit_sbr.Write(2, 5);
+  explicit_sbr.Write(0, 3);
+  EXPECT_EQ(TizenTubeDebugStats::DescribeAacConfig(explicit_sbr.bytes()),
+            "HE-AAC (SBR)");
+
+  // HE-AAC v2 (object type 29).
+  BitWriter explicit_ps;
+  explicit_ps.Write(29, 5);
+  explicit_ps.Write(7, 4);
+  explicit_ps.Write(1, 4);
+  explicit_ps.Write(4, 4);
+  explicit_ps.Write(2, 5);
+  explicit_ps.Write(0, 3);
+  EXPECT_EQ(TizenTubeDebugStats::DescribeAacConfig(explicit_ps.bytes()),
+            "HE-AAC v2 (SBR+PS)");
+
+  // Backward compatible signaling: AAC-LC, then the 0x2b7 sync extension.
+  BitWriter compatible;
+  compatible.Write(2, 5);
+  compatible.Write(7, 4);
+  compatible.Write(2, 4);
+  compatible.Write(0, 3);  // GASpecificConfig.
+  compatible.Write(0x2b7, 11);
+  compatible.Write(5, 5);
+  compatible.Write(1, 1);
+  compatible.Write(4, 4);
+  EXPECT_EQ(TizenTubeDebugStats::DescribeAacConfig(compatible.bytes()),
+            "HE-AAC (SBR)");
+
+  EXPECT_EQ(TizenTubeDebugStats::DescribeAacConfig({}), "");
+}
+
+TEST(TizenTubeDebugStatsTest, DescribesOpusPackets) {
+  // Configuration 31 (CELT, fullband, 20 ms), stereo.
+  EXPECT_EQ(TizenTubeDebugStats::DescribeOpusToc(31 << 3 | 4),
+            "CELT, bande 20 kHz, trames de 20 ms, stéréo");
+  // Configuration 16 (CELT, narrowband, 2.5 ms), mono.
+  EXPECT_EQ(TizenTubeDebugStats::DescribeOpusToc(16 << 3),
+            "CELT, bande 4 kHz, trames de 2,5 ms, mono");
+  // Configuration 13 (hybrid, super wideband, 20 ms).
+  EXPECT_EQ(TizenTubeDebugStats::DescribeOpusToc(13 << 3 | 4),
+            "hybride, bande 12 kHz, trames de 20 ms, stéréo");
+  // Configuration 10 (SILK, wideband, 40 ms).
+  EXPECT_EQ(TizenTubeDebugStats::DescribeOpusToc(10 << 3),
+            "SILK (voix), bande 8 kHz, trames de 40 ms, mono");
+}
+
+// Stereo noise made of sines every 97 Hz up to |top_hz|.
+std::vector<float> Tones(int frames, double top_hz, int sample_rate) {
+  std::vector<float> pcm(frames * 2, 0.f);
+  int count = 0;
+  for (double f = 97; f <= top_hz; f += 97) {
+    ++count;
+  }
+  double phase_seed = 1;
+  for (double f = 97; f <= top_hz; f += 97) {
+    phase_seed = std::fmod(phase_seed * 7.31 + 0.17, 6.283);
+    for (int i = 0; i < frames; ++i) {
+      const float v = static_cast<float>(
+          0.5 / count * std::sin(2 * M_PI * f * i / sample_rate + phase_seed));
+      pcm[2 * i] += v;
+      pcm[2 * i + 1] += v;
+    }
+  }
+  return pcm;
+}
+
+TEST(TizenTubeDebugStatsTest, MeasuresAudioBandwidth) {
+  constexpr int kRate = 48000;
+  TizenTubeBandwidthMeter meter;
+  EXPECT_EQ(meter.TakeBandwidthHz(), -1);  // Nothing yet.
+
+  // Content up to 16 kHz, like a lossy codec's cut: measured within a band.
+  std::vector<float> pcm = Tones(kRate, 16000, kRate);
+  for (int i = 0; i < kRate; i += 480) {
+    meter.Add(pcm.data() + 2 * i, 480, 2, kRate);
+  }
+  double bandwidth = meter.TakeBandwidthHz();
+  EXPECT_GT(bandwidth, 15800);
+  EXPECT_LT(bandwidth, 16600);
+
+  // Up to 11 kHz, at 44.1 kHz.
+  pcm = Tones(44100, 11000, 44100);
+  meter.Add(pcm.data(), 44100, 2, 44100);
+  bandwidth = meter.TakeBandwidthHz();
+  EXPECT_GT(bandwidth, 10800);
+  EXPECT_LT(bandwidth, 11600);
+
+  // Silence: no measurement.
+  std::vector<float> silence(kRate * 2, 0.f);
+  meter.Add(silence.data(), kRate, 2, kRate);
+  EXPECT_EQ(meter.TakeBandwidthHz(), -1);
+
+  // Through the stats: before and after the effects.
+  TizenTubeDebugStats::SetEnabled(true);
+  TizenTubeDebugStats::ToJson("");
+  pcm = Tones(kRate, 16000, kRate);
+  TizenTubeDebugStats::AnalyzeAudio(false, pcm.data(), kRate, 2, kRate);
+  std::string json = TizenTubeDebugStats::ToJson("");
+  EXPECT_TRUE(Contains(json, "\"bandwidth\":{\"inHz\":16")) << json;
+  EXPECT_TRUE(Contains(json, "\"outHz\":-1}")) << json;
   TizenTubeDebugStats::SetEnabled(false);
 }
 
