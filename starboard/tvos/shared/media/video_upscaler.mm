@@ -338,7 +338,7 @@ CVPixelBufferRef VideoUpscaler::Upscale(CVPixelBufferRef source,
   State& s = *state_;
   if (!IsVideoUpscaleEnabled()) {
     // The scaler stays ready in case the setting is switched back on.
-    s.Report("désactivé (réglage)");
+    s.Report("désactivé (SetVideoUpscale)");
     return nullptr;
   }
   if (!source) {

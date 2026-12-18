@@ -22,10 +22,11 @@
 
 namespace starboard {
 
-// "Upscale vidéo": upscales decoded frames to the screen resolution with
+// Video upscale: upscales decoded frames to the screen resolution with
 // VideoToolbox's low-latency super-resolution scaler (VTFrameProcessor with
 // VTLowLatencySuperResolutionScalerConfiguration, tvOS 26+), a machine
-// learning model made for real-time video, while the setting is on (see
+// learning model made for real-time video, while enabled (always, by
+// default; see
 // starboard/shared/starboard/player/filter/video_upscale_settings.h).
 //
 // The scaler is looked up at run time, so the app still builds with older

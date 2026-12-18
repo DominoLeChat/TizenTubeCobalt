@@ -12,12 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// TizenTube "Upscale vidéo" setting: upscale decoded video to the screen
-// resolution with the platform's super-resolution scaler, where there is one.
+// Video upscale: upscale decoded video to the screen resolution with the
+// platform's super-resolution scaler, where there is one.
 //
-// The page sets it through h5vcc.tizentube.SetVideoUpscale(); platforms that
-// can upscale read it for every decoded frame, so a change applies to the
-// playing video right away.
+// On by default and not in the menus. h5vcc.tizentube.SetVideoUpscale() can
+// still switch it (debugging); platforms that can upscale read it for every
+// decoded frame, so a change applies to the playing video right away.
 //
 // - tvOS 26+: VideoToolbox's low-latency super-resolution scaler (machine
 //   learning, runs on the Neural Engine/GPU), see

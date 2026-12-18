@@ -22,11 +22,6 @@ namespace blink {
 // h5vcc.tizentube.SetAudioEnhancement() (see
 // starboard/shared/starboard/player/filter/audio_enhancer.h).
 //
-// Also adds the "Upscale vidéo" switch next to it (and in the player's
-// settings panel where the app can upscale, i.e. on Apple TV), forwarded to
-// h5vcc.tizentube.SetVideoUpscale() (see
-// starboard/shared/starboard/player/filter/video_upscale_settings.h).
-//
 // The menu works like a small Viper4Android: presets, a 10-band equalizer,
 // three bass modes, clarity and DSEE-like treble restoration, compressor,
 // volume normalization, stereo width and headphone crossfeed, preamp and
@@ -89,8 +84,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     // there to try, off by default.
     ttcAudioUpscaler: 2,
     ttcAudioSonic: 0,
-    ttcAudioExciter: 0,
-    ttcVideoUpscale: false
+    ttcAudioExciter: 0
   };
   for (var band = 0; band < EQ_HZ.length; band++) DEFAULTS[eqKey(band)] = 0;
   // Configurations older than this are reset once to the defaults above.
@@ -236,44 +230,12 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     ]);
   }
 
-  // "Upscale vidéo".
-  var UPSCALE = 'ttcVideoUpscale';
-  function ttBridge() { return window.h5vcc && window.h5vcc.tizentube; }
-  // Whether the app itself can upscale here (Apple TV). Elsewhere the switch
-  // is replaced by an explanation.
-  function upscaleSupported() {
-    var b = ttBridge();
-    try {
-      return !!(b && typeof b.IsVideoUpscaleSupported === 'function' &&
-                b.IsVideoUpscaleSupported());
-    } catch (e) {
-      return false;
-    }
-  }
-  var lastUpscale = null;
-  function applyUpscale(config) {
-    var enabled = config[UPSCALE] === true;
-    if (enabled === lastUpscale) return;
-    var b = ttBridge();
-    if (!b || typeof b.SetVideoUpscale !== 'function') return;
-    try {
-      b.SetVideoUpscale(enabled);
-      lastUpscale = enabled;
-      console.info('[TizenTube] upscale vidéo: ' + (enabled ? 'on' : 'off'));
-    } catch (e) {
-      console.warn('TizenTube upscale:', e);
-    }
-  }
-
   var lastRaw = null;
   var lastApplied = null;
   function applySettings() {
     var raw = window.localStorage[CONFIG_KEY];
-    if (raw === lastRaw && lastApplied !== null && lastUpscale !== null) {
-      return;
-    }
+    if (raw === lastRaw && lastApplied !== null) return;
     lastRaw = raw;
-    applyUpscale(readConfig() || DEFAULTS);
     var values = engineValues(readConfig() || DEFAULTS);
     var signature = values.join(',');
     if (signature === lastApplied) return;
@@ -564,62 +526,6 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     return null;
   }
 
-  // "Upscale vidéo" menu: a switch on Apple TV; elsewhere (Android TV), an
-  // explanation, since decoded video goes from MediaCodec straight to the
-  // screen, where only the system can upscale it.
-  var UPSCALE_MENU_ID = 'ttc-upscale-settings';
-  var UPSCALE_TITLE = 'Upscale vidéo';
-  function infoItem(title, subtitle) {
-    return {compactLinkRenderer: {title: {simpleText: title},
-                                  subtitle: {simpleText: subtitle}}};
-  }
-  function upscaleOptions() {
-    if (!upscaleSupported()) {
-      return [
-        infoItem('Pas d\'upscale dans l\'application sur Android TV',
-                 'La vidéo va directement du décodeur matériel à l\'écran'),
-        infoItem('NVIDIA SHIELD : upscaling IA intégré',
-                 'Paramètres > Préférences de l\'appareil > Écran et son > ' +
-                 'Upscaling IA > IA améliorée (vidéos jusqu\'à 30 i/s)')
-      ];
-    }
-    return [
-      {
-        name: 'Activer l\'upscale vidéo',
-        subtitle: 'Super-résolution par IA d\'Apple jusqu\'à la ' +
-                  'définition de l\'écran (tvOS 26 ou plus)',
-        value: UPSCALE
-      },
-      infoItem('Quand il agit',
-               'Vidéos VP9 SDR moins définies que l\'écran, ex. 1080p ' +
-               'sur une TV 4K. La surimpression de debug montre son état')
-    ];
-  }
-  function upscaleMenu() {
-    return menuCommand({menuId: UPSCALE_MENU_ID, menuHeader: UPSCALE_TITLE,
-                        options: upscaleOptions()}, false, 0);
-  }
-  function upscaleSubtitle() {
-    if (!upscaleSupported()) return 'Upscaling IA du système (SHIELD)';
-    var config = readConfig() || DEFAULTS;
-    return config[UPSCALE] === true ? 'Activé' : 'Désactivé';
-  }
-  function upscaleSettingItem() {
-    return {
-      settingActionRenderer: {
-        title: {runs: [{text: UPSCALE_TITLE}]},
-        summary: {runs: [{text: 'Super-résolution vers la définition de ' +
-                                 'l\'écran : ' + upscaleSubtitle()}]},
-        actionLabel: {runs: [{text: UPSCALE_TITLE}]},
-        serviceEndpoint: upscaleMenu(),
-        itemId: 'tizentube_upscale_open_action',
-        trackingParams: 'null',
-        thumbnail: {thumbnails: [
-          {url: 'https://www.gstatic.com/ytlr/img/parent_code.png'}]}
-      }
-    };
-  }
-
   function audioCategory() {
     var title = 'Amélioration du son';
     return {
@@ -639,7 +545,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
             thumbnail: {thumbnails: [
               {url: 'https://www.gstatic.com/ytlr/img/parent_code.png'}]}
           }
-        }, upscaleSettingItem()]
+        }]
       }
     };
   }
@@ -701,49 +607,6 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
       }
     };
     list.items.splice(Math.min(2, list.items.length), 0, item);
-  }
-
-  // "Upscale vidéo" in the player's settings panel too, where the app can
-  // upscale (Apple TV), to compare while watching.
-  var UPSCALE_ITEM_ID = 'ttc-upscale-player-item';
-  function addUpscaleShortcut(command) {
-    var popup = command && command.openPopupAction;
-    if (!popup || popup.uniqueId !== 'playback-settings') return;
-    if (!upscaleSupported()) return;
-    var list;
-    try {
-      list = popup.popup.overlaySectionRenderer.overlay.overlayTwoPanelRenderer
-                 .actionPanel.overlayPanelRenderer.content
-                 .overlayPanelItemListRenderer;
-    } catch (e) {
-      return;
-    }
-    if (!list || !Array.isArray(list.items)) return;
-    var subtitle = upscaleSubtitle();
-    var endpoint = {commandExecutorCommand: {commands: [upscaleMenu()]}};
-    for (var i = 0; i < list.items.length; i++) {
-      if (list.items[i] && list.items[i].ttcUpscaleItem === UPSCALE_ITEM_ID) {
-        list.items[i].compactLinkRenderer.subtitle = {simpleText: subtitle};
-        list.items[i].compactLinkRenderer.serviceEndpoint = endpoint;
-        return;
-      }
-    }
-    var position = list.items.length;
-    for (var j = 0; j < list.items.length; j++) {
-      if (list.items[j] && list.items[j].ttcAudioItem === PLAYER_ITEM_ID) {
-        position = j + 1;
-      }
-    }
-    list.items.splice(Math.min(position, list.items.length), 0, {
-      ttcUpscaleItem: UPSCALE_ITEM_ID,
-      compactLinkRenderer: {
-        title: {simpleText: UPSCALE_TITLE},
-        subtitle: {simpleText: subtitle},
-        icon: {iconType: 'SETTINGS'},
-        secondaryIcon: {iconType: 'CHEVRON_RIGHT'},
-        serviceEndpoint: endpoint
-      }
-    });
   }
 
   // Menu labels show the current values, so menus are rebuilt every time
@@ -839,7 +702,6 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
             return true;
           }
           addPlayerShortcut(command);
-          addUpscaleShortcut(command);
           refreshMenuCommands(command);
           var popup = command && command.openPopupAction;
           if (popup && popup.updateAction &&
