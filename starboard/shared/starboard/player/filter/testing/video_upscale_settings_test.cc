@@ -20,12 +20,12 @@
 namespace starboard {
 namespace {
 
-TEST(VideoUpscaleSettingsTest, IsOffByDefaultAndToggles) {
-  EXPECT_FALSE(IsVideoUpscaleEnabled());
-  SetVideoUpscaleEnabled(true);
+TEST(VideoUpscaleSettingsTest, IsOnByDefaultAndToggles) {
   EXPECT_TRUE(IsVideoUpscaleEnabled());
   SetVideoUpscaleEnabled(false);
   EXPECT_FALSE(IsVideoUpscaleEnabled());
+  SetVideoUpscaleEnabled(true);
+  EXPECT_TRUE(IsVideoUpscaleEnabled());
 }
 
 TEST(VideoUpscaleSettingsTest, ReachesTheScreenWithoutOvershooting) {

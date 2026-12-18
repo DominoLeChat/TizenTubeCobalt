@@ -20,9 +20,10 @@ namespace starboard {
 
 namespace {
 
-// Off until the page says otherwise: the page script sends the user's choice
-// at startup, and every second after that.
-std::atomic<bool> g_enabled{false};
+// Always on: Clément asked for it to have no switch in the menus. It can
+// still be turned off from the page with h5vcc.tizentube.SetVideoUpscale(),
+// e.g. from the console when comparing.
+std::atomic<bool> g_enabled{true};
 
 // Tolerance above the screen height, so that e.g. 1080p x2 still counts for
 // a 2160p screen with a few pixels less.
