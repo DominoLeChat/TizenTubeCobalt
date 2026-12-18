@@ -99,6 +99,13 @@
 #include "cobalt/android/browser_jni_headers/CobaltContentBrowserClient_jni.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
+#if BUILDFLAG(IS_IOS_TVOS)
+#include <CoreFoundation/CoreFoundation.h>
+
+#include "base/apple/scoped_cftyperef.h"
+#include "base/strings/sys_string_conversions.h"
+#endif  // BUILDFLAG(IS_IOS_TVOS)
+
 #if !BUILDFLAG(IS_ANDROIDTV)
 #if BUILDFLAG(IS_STARBOARD)
 #include "starboard/extension/crash_handler.h"
@@ -361,6 +368,25 @@ std::string CobaltContentBrowserClient::GetApplicationLocale() {
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
 #if BUILDFLAG(IS_ANDROID)
   return base::android::GetDefaultLocaleString();
+#elif BUILDFLAG(IS_IOS_TVOS)
+  // Nothing sets ICU's default locale from the Apple TV settings, so
+  // GetConfiguredLocale() was always "en-US" there: YouTube got
+  // "Accept-Language: en-US" and navigator.language was "en-US" whatever the
+  // language of the Apple TV. Use the first language the user prefers
+  // (Settings > General > Language), e.g. "fr-FR".
+  base::apple::ScopedCFTypeRef<CFArrayRef> languages(
+      CFLocaleCopyPreferredLanguages());
+  if (languages && CFArrayGetCount(languages.get()) > 0) {
+    CFTypeRef first = CFArrayGetValueAtIndex(languages.get(), 0);
+    if (first && CFGetTypeID(first) == CFStringGetTypeID()) {
+      std::string tag =
+          base::SysCFStringRefToUTF8(static_cast<CFStringRef>(first));
+      if (!tag.empty()) {
+        return tag;
+      }
+    }
+  }
+  return base::i18n::GetConfiguredLocale();
 #else
   return base::i18n::GetConfiguredLocale();
 #endif
