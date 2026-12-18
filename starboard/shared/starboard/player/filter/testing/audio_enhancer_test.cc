@@ -256,9 +256,9 @@ TEST(AudioEnhancerTest, SonicBoostsQuietTrebleAndDelaysTheBass) {
   }
 }
 
-TEST(AudioEnhancerTest, ArtifactReductionDelaysAndKeepsTheLevel) {
+TEST(AudioEnhancerTest, UpscalerDelaysAndKeepsLowFrequencies) {
   AudioEnhancerSettings settings = On();
-  settings.artifact_reduction = 2;
+  settings.upscaler = 2;
   std::vector<float> input = MakeStereoSine(1000, 0.3, kSampleRate);
   std::vector<float> output = input;
   AudioEnhancer enhancer(2, kSampleRate);
@@ -429,7 +429,7 @@ TEST(AudioEnhancerTest, FromValuesFollowsTheDocumentedOrder) {
   values[23] = 2;      // width
   values[24] = 3;      // crossfeed
   values[25] = 1.5;    // output
-  values[26] = 2;      // artifact reduction
+  values[26] = 2;      // upscaler
   values[27] = 1;      // sonic
   values[28] = 3;      // exciter
   AudioEnhancerSettings s =
@@ -451,12 +451,12 @@ TEST(AudioEnhancerTest, FromValuesFollowsTheDocumentedOrder) {
   EXPECT_EQ(s.width_db, 2);
   EXPECT_EQ(s.crossfeed, AudioEnhancerSettings::kCrossfeedBs2b);
   EXPECT_EQ(s.output_db, 1.5);
-  EXPECT_EQ(s.artifact_reduction, 2);
+  EXPECT_EQ(s.upscaler, 2);
   EXPECT_EQ(s.sonic, 1);
   EXPECT_EQ(s.exciter, 3);
   // Pages that predate these three settings leave them off.
   AudioEnhancerSettings old = AudioEnhancerSettings::FromValues(values.data(), 26);
-  EXPECT_EQ(old.artifact_reduction, 0);
+  EXPECT_EQ(old.upscaler, 0);
   EXPECT_EQ(old.sonic, 0);
   EXPECT_EQ(old.exciter, 0);
 }
@@ -470,7 +470,7 @@ TEST(AudioEnhancerTest, SettingsAreClamped) {
   settings.eq_db[0] = 30;
   settings.width_db = std::nanf("");
   settings.crossfeed = 9;
-  settings.artifact_reduction = 7;
+  settings.upscaler = 7;
   settings.sonic = -1;
   settings.exciter = 4;
   SetAudioEnhancerSettings(settings);
@@ -483,7 +483,7 @@ TEST(AudioEnhancerTest, SettingsAreClamped) {
   EXPECT_EQ(stored.eq_db[0], 12);
   EXPECT_EQ(stored.width_db, 0);
   EXPECT_EQ(stored.crossfeed, 3);
-  EXPECT_EQ(stored.artifact_reduction, 3);
+  EXPECT_EQ(stored.upscaler, 3);
   EXPECT_EQ(stored.sonic, 0);
   EXPECT_EQ(stored.exciter, 3);
   SetAudioEnhancerSettings(AudioEnhancerSettings());

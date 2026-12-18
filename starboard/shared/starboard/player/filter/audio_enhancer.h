@@ -15,9 +15,9 @@
 // AudioEnhancer: a small Viper4Android-style effect chain for decoded (PCM)
 // audio, light enough for a TV box CPU. Processing order:
 //
-//  0. Codec artifact reduction (CodecArtifactReducer): turns down the
-//     quantization noise that Opus/AAC leave between the partials of tonal
-//     music. Adds 21 ms of latency while it is on.
+//  0. Audio upscaler (AudioUpscaler): a small neural network rebuilds the
+//     treble that Opus/AAC hollow out or cut. Adds 21 ms of latency while it
+//     is on.
 //  1. Preamp (dB).
 //  2. 10-band graphic equalizer, 31 Hz to 16 kHz, peaking filters (Q 1.41,
 //     one octave), +/-12 dB per band.
@@ -54,7 +54,7 @@
 #include <string>
 #include <vector>
 
-#include "starboard/shared/starboard/player/filter/codec_artifact_reducer.h"
+#include "starboard/shared/starboard/player/filter/audio_upscaler.h"
 
 namespace starboard {
 
@@ -94,7 +94,7 @@ struct AudioEnhancerSettings {
   int crossfeed = kCrossfeedOff;
   float output_db = 0;  // [-12, 12]
   // Levels from 0 (off) to 3 (strong).
-  int artifact_reduction = 0;
+  int upscaler = 0;
   int sonic = 0;
   int exciter = 0;
 
@@ -102,7 +102,7 @@ struct AudioEnhancerSettings {
   // this order: enabled, preamp_db, eq_db[10], bass_mode, bass_db, bass_hz,
   // clarity_db, clarity_hz, treble_db, treble_hz, comp_threshold_db,
   // comp_ratio, agc_target_db, agc_max_gain_db, width_db, crossfeed,
-  // output_db, artifact_reduction, sonic, exciter. Missing values keep their
+  // output_db, upscaler, sonic, exciter. Missing values keep their
   // defaults.
   static AudioEnhancerSettings FromValues(const double* values, size_t count);
   static constexpr size_t kValueCount = 29;
@@ -215,7 +215,7 @@ class AudioEnhancer {
   const int lfe_channel_;
   std::vector<ChannelState> states_;
   std::vector<float> dry_;
-  CodecArtifactReducer artifact_reducer_;
+  AudioUpscaler upscaler_;
   // Sonic maximizer delays, in frames, and the write positions of its delay
   // lines (which hold one frame more than the delay).
   int sonic_low_delay_ = 0;

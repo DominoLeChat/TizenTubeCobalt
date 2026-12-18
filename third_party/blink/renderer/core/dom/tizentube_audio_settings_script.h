@@ -85,9 +85,9 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     ttcAudioWidthDb: 0,
     ttcAudioCrossfeed: 0,
     ttcAudioOutputDb: 0,
-    // Codec artifact cleaning, medium; the BBE- and Aphex-like effects are
+    // Neural audio upscaler, medium; the BBE- and Aphex-like effects are
     // there to try, off by default.
-    ttcAudioArtifactReduction: 2,
+    ttcAudioUpscaler: 2,
     ttcAudioSonic: 0,
     ttcAudioExciter: 0,
     ttcVideoUpscale: false
@@ -230,7 +230,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
       number(config, 'ttcAudioWidthDb'),
       number(config, 'ttcAudioCrossfeed'),
       number(config, 'ttcAudioOutputDb'),
-      number(config, 'ttcAudioArtifactReduction'),
+      number(config, 'ttcAudioUpscaler'),
       number(config, 'ttcAudioSonic'),
       number(config, 'ttcAudioExciter')
     ]);
@@ -437,13 +437,13 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
 
   function restorationMenu(config) {
     return submenu('Restauration du son compressé',
-                   'Anti-artefacts, Sonic (type BBE), Exciter (type Aphex)',
+                   'Upscaler audio (IA), aigus recréés, Sonic, Exciter',
                    'restoration', [
-      valueMenu(config, 'Anti-artefacts', 'ttcAudioArtifactReduction',
+      valueMenu(config, 'Upscaler audio (IA)', 'ttcAudioUpscaler',
                 [0, 1, 2, 3], formatName(STRENGTHS),
-                'Retire le bruit granuleux que la compression (Opus, AAC) ' +
-                'laisse entre les notes, le son « robotique ». Retarde le ' +
-                'son de 21 ms'),
+                'Petit réseau de neurones local : rebouche les aigus ' +
+                'creusés par la compression (le son métallique, robotique) ' +
+                'et reconstruit ceux qu\'elle coupe. Retarde le son de 21 ms'),
       valueMenu(config, 'Aigus recréés', 'ttcAudioTrebleLevel',
                 range(0, 6, 1), formatLevel,
                 'Recrée les aigus coupés par la compression, comme le DSEE ' +

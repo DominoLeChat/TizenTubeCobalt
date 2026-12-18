@@ -44,7 +44,7 @@ function run(storedConfig) {
            tick() { intervals.forEach((fn) => fn()); } };
 }
 
-// Fresh install: 29 values, anti-artefacts medium, BBE and Aphex off.
+// Fresh install: 29 values, upscaler medium, BBE and Aphex off.
 {
   const page = run(null);
   assert.strictEqual(page.sent.length, 1);
@@ -52,7 +52,7 @@ function run(storedConfig) {
   assert.strictEqual(values.length, 29);
   assert.deepStrictEqual(values.slice(26), [2, 0, 0]);
   const config = JSON.parse(page.storage['ytaf-configuration']);
-  assert.strictEqual(config.ttcAudioArtifactReduction, 2);
+  assert.strictEqual(config.ttcAudioUpscaler, 2);
   assert.strictEqual(config.ttcAudioSonic, 0);
   assert.strictEqual(config.ttcAudioExciter, 0);
 }
@@ -64,8 +64,8 @@ function run(storedConfig) {
                      ttcAudioBassDb: 6, ttcAudioTrebleLevel: 4 });
   const config = JSON.parse(page.storage['ytaf-configuration']);
   assert.strictEqual(config.ttcAudioBassDb, 6);
-  assert.strictEqual(config.ttcAudioArtifactReduction, 2);
-  config.ttcAudioArtifactReduction = 3;
+  assert.strictEqual(config.ttcAudioUpscaler, 2);
+  config.ttcAudioUpscaler = 3;
   config.ttcAudioSonic = 1;
   config.ttcAudioExciter = 2;
   page.storage['ytaf-configuration'] = JSON.stringify(config);
@@ -80,7 +80,7 @@ function run(storedConfig) {
 {
   assert.ok(/restorationMenu\(config\),\n\s*equalizerMenu/.test(js));
   const menu = js.split('function restorationMenu')[1].split('function dynamicsMenu')[0];
-  for (const key of ['ttcAudioArtifactReduction', 'ttcAudioTrebleLevel',
+  for (const key of ['ttcAudioUpscaler', 'ttcAudioTrebleLevel',
                      'ttcAudioSonic', 'ttcAudioExciter']) {
     assert.ok(menu.includes("'" + key + "'"), key);
   }

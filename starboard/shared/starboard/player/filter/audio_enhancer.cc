@@ -138,8 +138,8 @@ Settings Settings::FromValues(const double* values, size_t count) {
   s.width_db = value(i++, s.width_db);
   s.crossfeed = static_cast<int>(std::lround(value(i++, s.crossfeed)));
   s.output_db = value(i++, s.output_db);
-  s.artifact_reduction =
-      static_cast<int>(std::lround(value(i++, s.artifact_reduction)));
+  s.upscaler =
+      static_cast<int>(std::lround(value(i++, s.upscaler)));
   s.sonic = static_cast<int>(std::lround(value(i++, s.sonic)));
   s.exciter = static_cast<int>(std::lround(value(i++, s.exciter)));
   return s.Clamped();
@@ -166,7 +166,7 @@ Settings Settings::Clamped() const {
   s.width_db = Clamp(width_db, 0.f, 12.f);
   s.crossfeed = std::clamp(crossfeed, 0, 3);
   s.output_db = Clamp(output_db, -12.f, 12.f);
-  s.artifact_reduction = std::clamp(artifact_reduction, 0, kMaxLevel);
+  s.upscaler = std::clamp(upscaler, 0, kMaxLevel);
   s.sonic = std::clamp(sonic, 0, kMaxLevel);
   s.exciter = std::clamp(exciter, 0, kMaxLevel);
   return s;
@@ -181,7 +181,7 @@ bool Settings::HasEffect() const {
   return preamp_db < 0.f || bass_db > 0.f || clarity_db > 0.f || IsTrebleOn() ||
          IsCompressorOn() || IsAgcOn() || width_db > 0.f ||
          crossfeed != kCrossfeedOff || output_db != 0.f ||
-         artifact_reduction > 0 || sonic > 0 || exciter > 0;
+         upscaler > 0 || sonic > 0 || exciter > 0;
 }
 
 bool Settings::operator==(const Settings& other) const {
@@ -201,7 +201,7 @@ bool Settings::operator==(const Settings& other) const {
          agc_max_gain_db == other.agc_max_gain_db &&
          width_db == other.width_db && crossfeed == other.crossfeed &&
          output_db == other.output_db &&
-         artifact_reduction == other.artifact_reduction &&
+         upscaler == other.upscaler &&
          sonic == other.sonic && exciter == other.exciter;
 }
 
@@ -217,11 +217,11 @@ std::string Settings::ToString() const {
            "enabled=%d preamp=%.1fdB eq=[%s]dB bass=mode%d:%+.1fdB@%.0fHz "
            "clarity=%+.1fdB@%.0fHz treble=%.0fdB@%.0fHz "
            "comp=%.0fdB:%.1f agc=%.0fdB(max+%.0f) width=%+.1fdB "
-           "crossfeed=%d output=%+.1fdB restore=%d sonic=%d exciter=%d",
+           "crossfeed=%d output=%+.1fdB upscaler=%d sonic=%d exciter=%d",
            enabled ? 1 : 0, preamp_db, eq.c_str(), bass_mode, bass_db, bass_hz,
            clarity_db, clarity_hz, treble_db, treble_hz, comp_threshold_db,
            comp_ratio, agc_target_db, agc_max_gain_db, width_db, crossfeed,
-           output_db, artifact_reduction, sonic, exciter);
+           output_db, upscaler, sonic, exciter);
   return buffer;
 }
 
@@ -343,7 +343,7 @@ AudioEnhancer::AudioEnhancer(int channels, int sample_rate)
       sample_rate_(sample_rate),
       supported_(channels > 0 && sample_rate >= kMinSampleRate),
       lfe_channel_(channels == 6 ? 3 : -1),
-      artifact_reducer_(channels, sample_rate) {
+      upscaler_(channels, sample_rate) {
   if (!supported_) {
     return;
   }
@@ -474,7 +474,7 @@ void AudioEnhancer::Reset() {
   agc_mean_square_ = 0;
   agc_gain_db_ = 0;
   limiter_gain_ = 1;
-  artifact_reducer_.Reset();
+  upscaler_.Reset();
   sonic_low_position_ = 0;
   sonic_mid_position_ = 0;
   sonic_running_ = false;
@@ -530,9 +530,9 @@ void AudioEnhancer::Process(float* samples,
   }
   UpdateFilters(s);
 
-  // Codec artifact reduction runs first, on whole buffers, and fades itself
-  // in and out (it delays the audio while it is on).
-  artifact_reducer_.Process(samples, frames, want ? s.artifact_reduction : 0);
+  // The upscaler runs first, on whole buffers, and fades itself in and out
+  // (it delays the audio while it is on).
+  upscaler_.Process(samples, frames, want ? s.upscaler : 0);
 
   bool eq_active[Settings::kEqBands];
   for (int band = 0; band < Settings::kEqBands; ++band) {
@@ -788,7 +788,7 @@ void AudioEnhancer::Process(float* samples,
     }
   }
 
-  if (!want && mix_ < 1e-4f && !artifact_reducer_.is_running()) {
+  if (!want && mix_ < 1e-4f && !upscaler_.is_running()) {
     // Faded out: from the next buffer on, bypass.
     active_ = false;
     mix_ = 0;
