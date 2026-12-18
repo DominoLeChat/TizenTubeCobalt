@@ -192,6 +192,94 @@ TEST(AudioEnhancerTest, TrebleRestorationAddsHarmonics) {
   EXPECT_GT(ToneDb(samples, 14000), before + 40);
 }
 
+TEST(AudioEnhancerTest, ExciterAddsHarmonicsAboveFiveKilohertz) {
+  std::vector<float> clean = MakeStereoSine(3500, 0.1, kSampleRate / 2);
+  double previous = ToneDb(clean, 7000);
+  for (int level = 1; level <= AudioEnhancerSettings::kMaxLevel; ++level) {
+    AudioEnhancerSettings settings = On();
+    settings.exciter = level;
+    std::vector<float> samples = clean;
+    AudioEnhancer enhancer(2, kSampleRate);
+    RunEnhancer(&enhancer, &samples, 2, settings);
+    const double octave = ToneDb(samples, 7000);
+    SCOPED_TRACE(level);
+    EXPECT_GT(octave, previous + 3);
+    // Quiet next to the tone itself: between -30 and -12 dB.
+    const double relative = octave - ToneDb(samples, 3500);
+    EXPECT_GT(relative, -36);
+    EXPECT_LT(relative, -12);
+    previous = octave;
+  }
+  // Nothing added under the 3 kHz source band.
+  AudioEnhancerSettings settings = On();
+  settings.exciter = 3;
+  std::vector<float> low = MakeStereoSine(500, 0.3, kSampleRate / 2);
+  AudioEnhancer enhancer(2, kSampleRate);
+  RunEnhancer(&enhancer, &low, 2, settings);
+  EXPECT_LT(ToneDb(low, 1000) - ToneDb(low, 500), -60);
+}
+
+TEST(AudioEnhancerTest, SonicBoostsQuietTrebleAndDelaysTheBass) {
+  // Quiet treble: boosted by about the level's gain (+6 dB at level 2).
+  AudioEnhancerSettings settings = On();
+  settings.sonic = 2;
+  EXPECT_NEAR(SineGainDb(8000, settings), 6, 1);
+  // The mids stay where they are.
+  EXPECT_NEAR(SineGainDb(700, settings), 0, 1.5);
+  // Loud treble gets less.
+  std::vector<float> loud = MakeStereoSine(8000, 0.8, kSampleRate);
+  std::vector<float> input = loud;
+  AudioEnhancer enhancer(2, kSampleRate);
+  RunEnhancer(&enhancer, &loud, 2, settings);
+  EXPECT_LT(LevelDb(loud, 0) - LevelDb(input, 0), 3);
+
+  // The bass comes out 2.5 ms (120 frames) after the treble: an impulse's
+  // low band peaks later than with the effect off.
+  const int frames = 4800;
+  std::vector<float> impulse(frames * 2, 0.f);
+  impulse[2 * 1000] = impulse[2 * 1000 + 1] = 0.5f;
+  std::vector<float> processed = impulse;
+  AudioEnhancer sonic(2, kSampleRate);
+  RunEnhancer(&sonic, &processed, 2, settings);
+  // Centre of gravity of the energy after the impulse moves later.
+  auto centre = [&](const std::vector<float>& s) {
+    double weighted = 0, total = 0;
+    for (int i = 1000; i < frames; ++i) {
+      weighted += (i - 1000) * s[2 * i] * s[2 * i];
+      total += s[2 * i] * s[2 * i];
+    }
+    return weighted / total;
+  };
+  EXPECT_GT(centre(processed), centre(impulse) + 1);
+  for (float sample : processed) {
+    ASSERT_TRUE(std::isfinite(sample));
+  }
+}
+
+TEST(AudioEnhancerTest, UpscalerDelaysAndKeepsLowFrequencies) {
+  AudioEnhancerSettings settings = On();
+  settings.upscaler = 2;
+  std::vector<float> input = MakeStereoSine(1000, 0.3, kSampleRate);
+  std::vector<float> output = input;
+  AudioEnhancer enhancer(2, kSampleRate);
+  RunEnhancer(&enhancer, &output, 2, settings);
+  // A pure 1 kHz tone is below the processed range: only the 1024-frame
+  // delay.
+  float error = 0;
+  for (int i = kSampleRate / 2; i < kSampleRate; ++i) {
+    error = std::max(error, std::fabs(output[2 * i] - input[2 * (i - 1024)]));
+  }
+  EXPECT_LT(error, 1e-3f);
+  // Switched off with the rest of the chain: back to bit-exact.
+  AudioEnhancerSettings off = settings;
+  off.enabled = false;
+  std::vector<float> after = MakeStereoSine(440, 0.3, 2 * kSampleRate);
+  std::vector<float> expected = after;
+  RunEnhancer(&enhancer, &after, 2, off);
+  EXPECT_TRUE(std::equal(expected.begin() + 2 * kSampleRate, expected.end(),
+                         after.begin() + 2 * kSampleRate));
+}
+
 TEST(AudioEnhancerTest, WidthBoostsTheSideSignal) {
   const int frames = kSampleRate / 2;
   std::vector<float> samples(frames * 2);
@@ -341,6 +429,9 @@ TEST(AudioEnhancerTest, FromValuesFollowsTheDocumentedOrder) {
   values[23] = 2;      // width
   values[24] = 3;      // crossfeed
   values[25] = 1.5;    // output
+  values[26] = 2;      // upscaler
+  values[27] = 1;      // sonic
+  values[28] = 3;      // exciter
   AudioEnhancerSettings s =
       AudioEnhancerSettings::FromValues(values.data(), values.size());
   EXPECT_TRUE(s.enabled);
@@ -360,6 +451,14 @@ TEST(AudioEnhancerTest, FromValuesFollowsTheDocumentedOrder) {
   EXPECT_EQ(s.width_db, 2);
   EXPECT_EQ(s.crossfeed, AudioEnhancerSettings::kCrossfeedBs2b);
   EXPECT_EQ(s.output_db, 1.5);
+  EXPECT_EQ(s.upscaler, 2);
+  EXPECT_EQ(s.sonic, 1);
+  EXPECT_EQ(s.exciter, 3);
+  // Pages that predate these three settings leave them off.
+  AudioEnhancerSettings old = AudioEnhancerSettings::FromValues(values.data(), 26);
+  EXPECT_EQ(old.upscaler, 0);
+  EXPECT_EQ(old.sonic, 0);
+  EXPECT_EQ(old.exciter, 0);
 }
 
 TEST(AudioEnhancerTest, SettingsAreClamped) {
@@ -371,6 +470,9 @@ TEST(AudioEnhancerTest, SettingsAreClamped) {
   settings.eq_db[0] = 30;
   settings.width_db = std::nanf("");
   settings.crossfeed = 9;
+  settings.upscaler = 7;
+  settings.sonic = -1;
+  settings.exciter = 4;
   SetAudioEnhancerSettings(settings);
   AudioEnhancerSettings stored = GetAudioEnhancerSettings();
   EXPECT_TRUE(stored.enabled);
@@ -381,6 +483,9 @@ TEST(AudioEnhancerTest, SettingsAreClamped) {
   EXPECT_EQ(stored.eq_db[0], 12);
   EXPECT_EQ(stored.width_db, 0);
   EXPECT_EQ(stored.crossfeed, 3);
+  EXPECT_EQ(stored.upscaler, 3);
+  EXPECT_EQ(stored.sonic, 0);
+  EXPECT_EQ(stored.exciter, 3);
   SetAudioEnhancerSettings(AudioEnhancerSettings());
 }
 

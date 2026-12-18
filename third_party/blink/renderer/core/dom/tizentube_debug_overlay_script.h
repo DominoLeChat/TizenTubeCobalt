@@ -315,6 +315,13 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     if (num(v.width) > 0) on.push('stéréo élargie ' + signedDb(num(v.width)));
     var crossfeed = Math.round(num(v.crossfeed));
     if (crossfeed > 0) on.push('crossfeed ' + (CROSSFEED[crossfeed] || crossfeed));
+    var STRENGTH = ['', 'léger', 'moyen', 'fort'];
+    var upscaler = Math.round(num(v.upscaler));
+    if (upscaler > 0) on.push('upscaler IA ' + (STRENGTH[upscaler] || upscaler));
+    var sonic = Math.round(num(v.sonic));
+    if (sonic > 0) on.push('Sonic (BBE) ' + (STRENGTH[sonic] || sonic));
+    var exciter = Math.round(num(v.exciter));
+    if (exciter > 0) on.push('Exciter (Aphex) ' + (STRENGTH[exciter] || exciter));
     if (num(v.output)) on.push('sortie ' + signedDb(num(v.output)));
     return on;
   }

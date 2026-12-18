@@ -43,6 +43,20 @@ constexpr float kTrebleCalibrationDb = 11.5f;
 constexpr float kDynamicBassThreshold = 0.125f;
 // Psychoacoustic bass: mix of the harmonics per unit of (linear boost - 1).
 constexpr float kPsychoacousticMix = 0.35f;
+// Sonic maximizer (BBE-like): crossovers, delays of the low and mid bands
+// behind the treble, and per level the treble boost and the bass contour.
+constexpr float kSonicLowHz = 150.f;
+constexpr float kSonicHighHz = 2400.f;
+constexpr float kSonicLowDelaySeconds = 0.0025f;
+constexpr float kSonicMidDelaySeconds = 0.0005f;
+constexpr float kSonicTrebleDb[] = {0, 3, 6, 9};
+constexpr float kSonicBassDb[] = {0, 1.5f, 3, 4.5f};
+// Above this treble level (-20 dBFS) the treble boost backs off.
+constexpr float kSonicThreshold = 0.1f;
+// Exciter (Aphex-like): source band, harmonics band, and mix per level.
+constexpr float kExciterSourceHz = 3000.f;
+constexpr float kExciterHarmonicHz = 5000.f;
+constexpr float kExciterMix[] = {0, 0.12f, 0.2f, 0.32f};
 // Normalization doesn't react to silence below this RMS level.
 constexpr float kAgcGateDb = -60.f;
 constexpr float kAgcMinGainDb = -12.f;
@@ -124,6 +138,10 @@ Settings Settings::FromValues(const double* values, size_t count) {
   s.width_db = value(i++, s.width_db);
   s.crossfeed = static_cast<int>(std::lround(value(i++, s.crossfeed)));
   s.output_db = value(i++, s.output_db);
+  s.upscaler =
+      static_cast<int>(std::lround(value(i++, s.upscaler)));
+  s.sonic = static_cast<int>(std::lround(value(i++, s.sonic)));
+  s.exciter = static_cast<int>(std::lround(value(i++, s.exciter)));
   return s.Clamped();
 }
 
@@ -148,6 +166,9 @@ Settings Settings::Clamped() const {
   s.width_db = Clamp(width_db, 0.f, 12.f);
   s.crossfeed = std::clamp(crossfeed, 0, 3);
   s.output_db = Clamp(output_db, -12.f, 12.f);
+  s.upscaler = std::clamp(upscaler, 0, kMaxLevel);
+  s.sonic = std::clamp(sonic, 0, kMaxLevel);
+  s.exciter = std::clamp(exciter, 0, kMaxLevel);
   return s;
 }
 
@@ -159,7 +180,8 @@ bool Settings::HasEffect() const {
   }
   return preamp_db < 0.f || bass_db > 0.f || clarity_db > 0.f || IsTrebleOn() ||
          IsCompressorOn() || IsAgcOn() || width_db > 0.f ||
-         crossfeed != kCrossfeedOff || output_db != 0.f;
+         crossfeed != kCrossfeedOff || output_db != 0.f ||
+         upscaler > 0 || sonic > 0 || exciter > 0;
 }
 
 bool Settings::operator==(const Settings& other) const {
@@ -178,7 +200,9 @@ bool Settings::operator==(const Settings& other) const {
          agc_target_db == other.agc_target_db &&
          agc_max_gain_db == other.agc_max_gain_db &&
          width_db == other.width_db && crossfeed == other.crossfeed &&
-         output_db == other.output_db;
+         output_db == other.output_db &&
+         upscaler == other.upscaler &&
+         sonic == other.sonic && exciter == other.exciter;
 }
 
 std::string Settings::ToString() const {
@@ -193,11 +217,11 @@ std::string Settings::ToString() const {
            "enabled=%d preamp=%.1fdB eq=[%s]dB bass=mode%d:%+.1fdB@%.0fHz "
            "clarity=%+.1fdB@%.0fHz treble=%.0fdB@%.0fHz "
            "comp=%.0fdB:%.1f agc=%.0fdB(max+%.0f) width=%+.1fdB "
-           "crossfeed=%d output=%+.1fdB",
+           "crossfeed=%d output=%+.1fdB upscaler=%d sonic=%d exciter=%d",
            enabled ? 1 : 0, preamp_db, eq.c_str(), bass_mode, bass_db, bass_hz,
            clarity_db, clarity_hz, treble_db, treble_hz, comp_threshold_db,
            comp_ratio, agc_target_db, agc_max_gain_db, width_db, crossfeed,
-           output_db);
+           output_db, upscaler, sonic, exciter);
   return buffer;
 }
 
@@ -300,6 +324,16 @@ void AudioEnhancer::ChannelState::Clear() {
   }
   bass_envelope = 0;
   clarity_peak.Clear();
+  for (int i = 0; i < 2; ++i) {
+    sonic_low_pass[i].Clear();
+    sonic_high_pass[i].Clear();
+    exciter_source_hp[i].Clear();
+  }
+  sonic_envelope = 0;
+  std::fill(sonic_low_delay.begin(), sonic_low_delay.end(), 0.f);
+  std::fill(sonic_mid_delay.begin(), sonic_mid_delay.end(), 0.f);
+  exciter_harmonic_hp.Clear();
+  exciter_envelope = 0;
   treble_envelope = 0;
   crossfeed_state = 0;
 }
@@ -308,11 +342,20 @@ AudioEnhancer::AudioEnhancer(int channels, int sample_rate)
     : channels_(channels),
       sample_rate_(sample_rate),
       supported_(channels > 0 && sample_rate >= kMinSampleRate),
-      lfe_channel_(channels == 6 ? 3 : -1) {
+      lfe_channel_(channels == 6 ? 3 : -1),
+      upscaler_(channels, sample_rate) {
   if (!supported_) {
     return;
   }
   states_.resize(channels);
+  sonic_low_delay_ = static_cast<int>(
+      std::lround(kSonicLowDelaySeconds * static_cast<float>(sample_rate)));
+  sonic_mid_delay_ = static_cast<int>(
+      std::lround(kSonicMidDelaySeconds * static_cast<float>(sample_rate)));
+  for (auto& state : states_) {
+    state.sonic_low_delay.assign(sonic_low_delay_ + 1, 0.f);
+    state.sonic_mid_delay.assign(sonic_mid_delay_ + 1, 0.f);
+  }
   dry_.resize(channels);
   for (int band = 0; band < Settings::kEqBands; ++band) {
     eq_band_usable_[band] = Settings::kEqFrequencies[band] <
@@ -398,6 +441,26 @@ void AudioEnhancer::UpdateFilters(const Settings& s) {
       }
     }
   }
+  if (all) {
+    // Fixed frequencies: Linkwitz-Riley (two Butterworth sections) crossovers
+    // for the sonic maximizer, Butterworth high-passes for the exciter.
+    const Biquad sonic_low = MakeLowPass(sample_rate_, kSonicLowHz, 0.7071f);
+    const Biquad sonic_high =
+        MakeHighPass(sample_rate_, kSonicHighHz, 0.7071f);
+    const Biquad exciter_source[2] = {
+        MakeHighPass(sample_rate_, kExciterSourceHz, kButterworthQ1),
+        MakeHighPass(sample_rate_, kExciterSourceHz, kButterworthQ2)};
+    const Biquad exciter_harmonic =
+        MakeHighPass(sample_rate_, kExciterHarmonicHz, 0.7071f);
+    for (auto& state : states_) {
+      for (int i = 0; i < 2; ++i) {
+        state.sonic_low_pass[i].SetCoefficients(sonic_low);
+        state.sonic_high_pass[i].SetCoefficients(sonic_high);
+        state.exciter_source_hp[i].SetCoefficients(exciter_source[i]);
+      }
+      state.exciter_harmonic_hp.SetCoefficients(exciter_harmonic);
+    }
+  }
   filter_settings_ = s;
   filters_built_ = true;
 }
@@ -411,6 +474,10 @@ void AudioEnhancer::Reset() {
   agc_mean_square_ = 0;
   agc_gain_db_ = 0;
   limiter_gain_ = 1;
+  upscaler_.Reset();
+  sonic_low_position_ = 0;
+  sonic_mid_position_ = 0;
+  sonic_running_ = false;
 }
 
 void AudioEnhancer::TakeLimiterStats(int* limited_frames, float* min_gain) {
@@ -443,6 +510,9 @@ void AudioEnhancer::Process(float* samples,
   const float target_side = channels_ == 2 ? DbToGain(s.width_db) : 1.f;
   const float target_treble =
       s.IsTrebleOn() ? DbToGain(s.treble_db + kTrebleCalibrationDb) : 0.f;
+  const float target_sonic_gain = DbToGain(kSonicTrebleDb[s.sonic]) - 1.f;
+  const float target_sonic_bass = DbToGain(kSonicBassDb[s.sonic]) - 1.f;
+  const float target_exciter = kExciterMix[s.exciter];
 
   if (want && !active_) {
     // Switching on: start from clean filters and the target gains, and fade
@@ -454,8 +524,15 @@ void AudioEnhancer::Process(float* samples,
     output_gain_ = target_output;
     side_gain_ = target_side;
     treble_gain_ = target_treble;
+    sonic_gain_ = target_sonic_gain;
+    sonic_bass_ = target_sonic_bass;
+    exciter_gain_ = target_exciter;
   }
   UpdateFilters(s);
+
+  // The upscaler runs first, on whole buffers, and fades itself in and out
+  // (it delays the audio while it is on).
+  upscaler_.Process(samples, frames, want ? s.upscaler : 0);
 
   bool eq_active[Settings::kEqBands];
   for (int band = 0; band < Settings::kEqBands; ++band) {
@@ -465,6 +542,23 @@ void AudioEnhancer::Process(float* samples,
   const float bass_boost = DbToGain(s.bass_db) - 1.f;
   const bool clarity_active = s.clarity_db > 0.f;
   const bool treble_active = s.IsTrebleOn() || treble_gain_ > 1e-4f;
+  // The sonic maximizer's delays can't fade: it switches at once (a buffer
+  // boundary), with clean delay lines.
+  const bool sonic_active = s.sonic > 0;
+  if (sonic_active != sonic_running_) {
+    for (auto& state : states_) {
+      for (int i = 0; i < 2; ++i) {
+        state.sonic_low_pass[i].Clear();
+        state.sonic_high_pass[i].Clear();
+      }
+      std::fill(state.sonic_low_delay.begin(), state.sonic_low_delay.end(),
+                0.f);
+      std::fill(state.sonic_mid_delay.begin(), state.sonic_mid_delay.end(),
+                0.f);
+    }
+    sonic_running_ = sonic_active;
+  }
+  const bool exciter_active = s.exciter > 0 || exciter_gain_ > 1e-4f;
   const bool comp_active = s.IsCompressorOn();
   const float comp_makeup_db =
       -s.comp_threshold_db * (1.f - 1.f / s.comp_ratio) * 0.5f;
@@ -499,6 +593,13 @@ void AudioEnhancer::Process(float* samples,
     output_gain_ += gain_smoothing_ * (target_output - output_gain_);
     side_gain_ += gain_smoothing_ * (target_side - side_gain_);
     treble_gain_ += gain_smoothing_ * (target_treble - treble_gain_);
+    sonic_gain_ += gain_smoothing_ * (target_sonic_gain - sonic_gain_);
+    sonic_bass_ += gain_smoothing_ * (target_sonic_bass - sonic_bass_);
+    exciter_gain_ += gain_smoothing_ * (target_exciter - exciter_gain_);
+    const int low_read =
+        sonic_low_position_ == sonic_low_delay_ ? 0 : sonic_low_position_ + 1;
+    const int mid_read =
+        sonic_mid_position_ == sonic_mid_delay_ ? 0 : sonic_mid_position_ + 1;
 
     for (int c = 0; c < channels_; ++c) {
       dry_[c] = x[c];
@@ -543,6 +644,41 @@ void AudioEnhancer::Process(float* samples,
         v = st.clarity_peak.Run(v);
       }
 
+      if (sonic_active) {
+        // Three bands that add back up to v; the low and mid bands are
+        // delayed behind the treble.
+        const float low =
+            st.sonic_low_pass[1].Run(st.sonic_low_pass[0].Run(v));
+        const float high =
+            st.sonic_high_pass[1].Run(st.sonic_high_pass[0].Run(v));
+        const float mid = v - low - high;
+        st.sonic_low_delay[sonic_low_position_] = low;
+        st.sonic_mid_delay[sonic_mid_position_] = mid;
+        const float magnitude = std::fabs(high);
+        st.sonic_envelope +=
+            (magnitude > st.sonic_envelope ? fast_attack_
+                                           : envelope_release_) *
+            (magnitude - st.sonic_envelope);
+        const float backoff =
+            std::min(1.f, kSonicThreshold / (st.sonic_envelope + 1e-9f));
+        v = st.sonic_low_delay[low_read] * (1.f + sonic_bass_) +
+            st.sonic_mid_delay[mid_read] +
+            high * (1.f + sonic_gain_ * backoff);
+      }
+
+      if (exciter_active) {
+        const float band =
+            st.exciter_source_hp[1].Run(st.exciter_source_hp[0].Run(v));
+        const float magnitude = std::fabs(band);
+        st.exciter_envelope +=
+            (magnitude > st.exciter_envelope ? fast_attack_
+                                             : envelope_release_) *
+            (magnitude - st.exciter_envelope);
+        const float shaped =
+            Shape(band / (st.exciter_envelope + 1e-5f)) * st.exciter_envelope;
+        v += exciter_gain_ * st.exciter_harmonic_hp.Run(shaped);
+      }
+
       if (treble_active) {
         const float band =
             st.treble_source_hp[1].Run(st.treble_source_hp[0].Run(v));
@@ -557,6 +693,11 @@ void AudioEnhancer::Process(float* samples,
              st.treble_harmonic_hp[1].Run(st.treble_harmonic_hp[0].Run(shaped));
       }
       x[c] = v;
+    }
+
+    if (sonic_active) {
+      sonic_low_position_ = low_read;
+      sonic_mid_position_ = mid_read;
     }
 
     if (channels_ == 2) {
@@ -647,7 +788,7 @@ void AudioEnhancer::Process(float* samples,
     }
   }
 
-  if (!want && mix_ < 1e-4f) {
+  if (!want && mix_ < 1e-4f && !upscaler_.is_running()) {
     // Faded out: from the next buffer on, bypass.
     active_ = false;
     mix_ = 0;
