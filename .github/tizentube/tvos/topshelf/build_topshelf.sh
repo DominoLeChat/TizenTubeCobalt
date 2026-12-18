@@ -30,8 +30,6 @@ xcrun --sdk appletvos swiftc \
   -framework TVServices \
   -o "$APPEX/TizenTubeTopShelf" "$HERE/ContentProvider.swift"
 cp "$HERE/Info.plist" "$APPEX/Info.plist"
-# Full-screen background (3840x2160) shown when there are no recommendations.
-cp "$HERE/Background.jpg" "$APPEX/Background.jpg"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $APP_ID.topshelf" "$APPEX/Info.plist"
 # Same version numbers as the app.
 for key in CFBundleShortVersionString CFBundleVersion; do

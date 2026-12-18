@@ -42,6 +42,12 @@ namespace blink {
 //     Restricted Mode hides are dropped, as is any video whose check failed
 //     (network error, bot check...). Results are cached in localStorage.
 //
+// The "Recommandations sur l'écran d'accueil" switch (configuration key
+// "ttcLauncherRecommendations" in localStorage "ytaf-configuration", see
+// tizentube_audio_settings_script.h) turns this off: an empty list is sent
+// once, so the Top Shelf shows the app's static picture again and the Android
+// TV channel is emptied, and the home page is no longer looked at.
+//
 // From the remote inspector: window.__ttcLauncher.state() shows the last run,
 // window.__ttcLauncher.refresh() sends the last home page again,
 // window.__ttcLauncher.clear() empties the launcher.
@@ -58,6 +64,8 @@ inline constexpr char kTizenTubeLauncherScript[] = R"JS((function() {
   var OK_TTL_MS = 3 * 24 * 3600 * 1000;
   var BLOCK_TTL_MS = 30 * 24 * 3600 * 1000;
   var LOG = '[TizenTube launcher]';
+  var CONFIG_KEY = 'ytaf-configuration';
+  var ENABLED_KEY = 'ttcLauncherRecommendations';
 
   // Whole words (or word starts) matched case-insensitively, accents removed.
   var ADULT_WORDS = [
@@ -79,8 +87,18 @@ inline constexpr char kTizenTubeLauncherScript[] = R"JS((function() {
   var nativeParse = JSON.parse;
   var state = {
     lastHome: null, lastSentKey: '', lastSentAt: 0, running: false,
-    pending: false, log: []
+    pending: false, log: [], enabled: null
   };
+
+  // On unless the user turned the switch off.
+  function enabled() {
+    try {
+      var config = nativeParse(localStorage.getItem(CONFIG_KEY) || 'null');
+      return !(config && config[ENABLED_KEY] === false);
+    } catch (e) {
+      return true;
+    }
+  }
 
   function note(msg) {
     state.log.push(new Date().toISOString().slice(11, 19) + ' ' + msg);
@@ -374,13 +392,14 @@ inline constexpr char kTizenTubeLauncherScript[] = R"JS((function() {
   }
 
   // ---------------------------------------------------------------------
+  // Returns whether the list reached the launcher (or already had).
   function send(items, force) {
     var b = bridge();
-    if (!b) return;
+    if (!b) return false;
     var key = items.map(function(v) { return v.id; }).join(',');
     var now = Date.now();
     if (!force && key === state.lastSentKey &&
-        now - state.lastSentAt < MIN_SEND_INTERVAL_MS) return;
+        now - state.lastSentAt < MIN_SEND_INTERVAL_MS) return true;
     var payload = {
       v: 1,
       updated: now,
@@ -395,13 +414,34 @@ inline constexpr char kTizenTubeLauncherScript[] = R"JS((function() {
       state.lastSentKey = key;
       state.lastSentAt = now;
       note('sent ' + items.length + ' video(s) to the launcher');
+      return true;
     } catch (e) {
       note('SetLauncherRecommendations failed: ' + e);
+      return false;
     }
+  }
+
+  // Follows the switch: off empties the launcher right away, back on sends
+  // the last home page again.
+  function syncEnabled() {
+    var on = enabled();
+    if (on === state.enabled) return on;
+    var first = state.enabled === null;
+    state.enabled = on;
+    if (!on) {
+      // Tried again later when the bridge isn't there yet.
+      if (send([], true)) note('home screen recommendations turned off');
+      else state.enabled = first ? null : true;
+    } else if (!first) {
+      note('home screen recommendations turned on');
+      if (state.lastHome) process(state.lastHome, true);
+    }
+    return on;
   }
 
   function process(resp, force) {
     state.lastHome = resp;
+    if (!syncEnabled()) return;
     if (state.running) { state.pending = true; return; }
     var all = collect(resp);
     if (!all.length) return;
@@ -417,6 +457,8 @@ inline constexpr char kTizenTubeLauncherScript[] = R"JS((function() {
            blocked + ' blocked by the player check, ' + unknown + ' unknown, ' +
            kept.length + ' kept');
       return Promise.all(kept.slice(0, MAX_ITEMS).map(pickThumb)).then(function(list) {
+        // Turned off while the checks ran.
+        if (!enabled()) return;
         send(list, force);
       });
     }).catch(function(e) {
@@ -497,6 +539,9 @@ inline constexpr char kTizenTubeLauncherScript[] = R"JS((function() {
     }
   } catch (e) {}
 
+  syncEnabled();
+  if (typeof window.setInterval === 'function') setInterval(syncEnabled, 2000);
+
   window.__ttcLauncher = {
     state: function() {
       return { lastSentAt: state.lastSentAt ? new Date(state.lastSentAt).toISOString() : null,
@@ -508,7 +553,8 @@ inline constexpr char kTizenTubeLauncherScript[] = R"JS((function() {
     _collect: collect,
     _passesLocalFilter: passesLocalFilter,
     _verdictOf: verdictOf,
-    _isHomeRequest: isHomeRequest
+    _isHomeRequest: isHomeRequest,
+    _syncEnabled: syncEnabled
   };
 })();)JS";
 

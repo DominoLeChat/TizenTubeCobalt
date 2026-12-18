@@ -1,4 +1,4 @@
-"""Draws the TizenTube Top Shelf images (static fallback and the full-screen
+"""Draws the TizenTube Top Shelf images (static fallback; formerly also the full-screen
 background of the Top Shelf extension): colored rounded "play" triangles
 around the TizenTube logo, on a light background."""
 import math, random, sys

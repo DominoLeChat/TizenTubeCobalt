@@ -18,9 +18,15 @@
 // The app writes them, already filtered for adult content, to
 // recommendations.json in the App Group container "group.<app bundle id>"
 // (cobalt/browser/tizentube_launcher/tizentube_launcher_tvos.mm). Without
-// that file (also when the App Group could not be signed), or when it is empty
-// or older than a week, the extension shows a single full-screen item with
-// the TizenTube background (Background.jpg, 3840x2160) that opens the app.
+// that file (also when the App Group could not be signed), when it is empty
+// (no recommendations, or the "Recommandations sur l'écran d'accueil" switch
+// is off) or older than a week, the extension returns no content: tvOS then
+// shows the app's static Top Shelf image (the colored triangles, from the
+// app's asset catalog).
+//
+// It used to return a carousel item whose picture was a file of the
+// extension's own bundle (a 4K background): Top Shelves were reported empty
+// on Apple TV 4K with tvOS 27, so the fallback is now left to the system.
 
 import Foundation
 import TVServices
@@ -46,22 +52,8 @@ final class ContentProvider: TVTopShelfContentProvider {
 
   override func loadTopShelfContent(
       completionHandler: @escaping (TVTopShelfContent?) -> Void) {
-    completionHandler(ContentProvider.makeContent() ?? ContentProvider.background())
-  }
-
-  // Full-screen TizenTube background, shown instead of recommendations.
-  static func background() -> TVTopShelfContent? {
-    guard let image = Bundle.main.url(forResource: "Background", withExtension: "jpg"),
-          let link = URL(string: "tizentube://open")
-    else { return nil }
-    let item = TVTopShelfCarouselItem(identifier: "tizentube-background")
-    item.title = "TizenTube"
-    item.contextTitle = "YouTube sur Apple TV"
-    item.setImageURL(image, for: .screenScale1x)
-    item.setImageURL(image, for: .screenScale2x)
-    item.displayAction = TVTopShelfAction(url: link)
-    item.playAction = TVTopShelfAction(url: link)
-    return TVTopShelfCarouselContent(style: .actions, items: [item])
+    // nil: the system shows the app's static Top Shelf image.
+    completionHandler(ContentProvider.makeContent())
   }
 
   // io.github.dominolechat.tizentube.topshelf -> io.github.dominolechat.tizentube
