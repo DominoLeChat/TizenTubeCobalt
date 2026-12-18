@@ -212,7 +212,7 @@ write_project_yml() {
 "
   fi
   # with_topshelf : 2 = extension + dossier partagé (recommandations),
-  # 1 = extension seule (fond plein écran), 0 = sans extension.
+  # 0 = sans extension (image fixe colorée).
   local ext_ent_yml=""
   if [ "$with_topshelf" = "2" ]; then
     ent_props="$ent_props        com.apple.security.application-groups: [group.$BUNDLE_ID]
@@ -309,24 +309,6 @@ if [ -n "${TT_ARGS:-}" ]; then
   done
   echo "Options de lancement : $TT_ARGS"
 fi
-    postBuildScripts:
-      - name: Remplacer par TizenTube
-        path: replace.sh
-        basedOnDependencyAnalysis: false
-    settings:
-      base:
-        PRODUCT_NAME: $EXE
-        PRODUCT_BUNDLE_IDENTIFIER: $BUNDLE_ID
-        DEVELOPMENT_TEAM: $TEAM
-        CODE_SIGN_STYLE: Automatic
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: TizenTube Cobalt
-        ENABLE_USER_SCRIPT_SANDBOXING: NO
-        ENABLE_DEBUG_DYLIB: NO
-        ENABLE_PREVIEWS: NO
-        MARKETING_VERSION: "1.0"
-        CURRENT_PROJECT_VERSION: "1"
-YML
 if [ ! -x tools/xcodegen/bin/xcodegen ]; then
   echo "Téléchargement de XcodeGen..."
   mkdir -p tools
@@ -335,7 +317,7 @@ if [ ! -x tools/xcodegen/bin/xcodegen ]; then
 fi
 write_project_yml "$TOPSHELF"
 if [ "$TOPSHELF" != "0" ]; then
-  echo "Avec l'extension Top Shelf (recommandations et fond plein écran sur l'écran d'accueil)."
+  echo "Avec l'extension Top Shelf (recommandations sur l'écran d'accueil, image colorée sinon)."
 fi
 
 # 5. Apple TV ---------------------------------------------------------------
@@ -376,9 +358,9 @@ DEST_ID="$(xcodebuild -project TizenTubeTV.xcodeproj -scheme TizenTube -showdest
   | grep 'platform:tvOS,' | grep -v -i 'simulator\|placeholder\|Any tvOS' \
   | grep -Eo 'id:[^,}]+' | head -1 | cut -d: -f2 | tr -d ' ' || true)"
 [ -z "$DEST_ID" ] && DEST_ID="$UDID"
-# Signatures d'essai : si le compte refuse le dossier partagé (App Group),
-# on garde l'extension pour le fond plein écran ; s'il refuse l'extension,
-# on installe sans elle plutôt que d'échouer.
+# Signature d'essai : si le compte refuse l'extension ou son dossier partagé
+# (App Group), on installe sans elle plutôt que d'échouer ; l'Apple TV montre
+# alors l'image colorée fixe au-dessus de l'icône.
 try_build() {
   xcodebuild -project TizenTubeTV.xcodeproj -scheme TizenTube \
     -destination "id=$DEST_ID" -allowProvisioningUpdates build >topshelf-build.log 2>&1
@@ -387,20 +369,12 @@ if [ "$TOPSHELF" = "2" ]; then
   echo "Vérification de la signature de l'extension Top Shelf (1 à 3 minutes)..."
   if ! try_build; then
     grep -E 'error:' topshelf-build.log | head -5 || true
-    printf '\033[1;33m%s\033[0m\n' "Le compte refuse le dossier partagé (App Group) : l'extension affichera seulement le fond TizenTube, sans recommandations."
-    TOPSHELF=1
-    write_project_yml 1
-  fi
-fi
-if [ "$TOPSHELF" = "1" ]; then
-  if ! try_build; then
-    grep -E 'error:' topshelf-build.log | head -5 || true
-    printf '\033[1;33m%s\033[0m\n' "Xcode n'a pas pu signer l'extension Top Shelf : installation sans elle (image d'accueil fixe)."
+    printf '\033[1;33m%s\033[0m\n' "Xcode n'a pas pu signer l'extension Top Shelf : installation sans elle (image colorée fixe, sans recommandations)."
     TOPSHELF=0
     write_project_yml 0
   fi
 fi
-  RESULT="$(osascript - "$DIR/TizenTubeTV.xcodeproj" "$DEST_ID" "$TV_NAME" 2>&1 <<'APPLESCRIPT'
+RESULT="$(osascript - "$DIR/TizenTubeTV.xcodeproj" "$DEST_ID" "$TV_NAME" 2>&1 <<'APPLESCRIPT'
 on run argv
   set projPath to item 1 of argv
   set destId to item 2 of argv
@@ -441,20 +415,13 @@ on run argv
 end run
 APPLESCRIPT
 )" || true
-  echo "Xcode : $RESULT"
-  case "$RESULT" in
-    *running*|*succeeded*) ;;
-    *)
-      printf '\033[1;33m%s\033[0m\n' "Si l'app ne s'est pas lancée : dans la fenêtre Xcode ouverte, choisis ton Apple TV en haut au centre, puis appuie sur ⌘R (ou le bouton ▶︎)."
-      echo "Si macOS demande d'autoriser le Terminal à contrôler Xcode, accepte puis relance le script."
-      ;;
-  esac
-  echo "Xcode : $RESULT"
+echo "Xcode : $RESULT"
 case "$RESULT" in
   *running*|*succeeded*)
     printf "\n\033[1;32mTizenTube est installé et lancé sur l'Apple TV.\033[0m\n"
     echo "Il expirera dans 7 jours : relance alors ce script.";;
   *)
-    printf '\033[1;33m%s\033[0m\n' "Si l'app ne s'est pas lancée : dans Xcode, choisis ton Apple TV en haut au centre, puis ⌘R."
+    printf '\033[1;33m%s\033[0m\n' "Si l'app ne s'est pas lancée : dans la fenêtre Xcode ouverte, choisis ton Apple TV en haut au centre, puis appuie sur ⌘R (ou le bouton ▶︎)."
+    echo "Si macOS demande d'autoriser le Terminal à contrôler Xcode, accepte puis relance le script."
     echo "En cas d'erreur, envoie une capture de la fenêtre Xcode à Claude.";;
 esac

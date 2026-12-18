@@ -237,6 +237,43 @@ function viaAppIdentity() {
                               b.context.user.onBehalfOfUser === 'x' &&
                               b.context.client.visitorData === 'v1'));
     same(sent.items.map(i => i.id), ['AAAAAAAAAA1', 'AAAAAAAAAA6', 'BBBBBBBBBB1']);
-    console.log('launcher_script_test: OK');
+    switchedOff();
+  }, 4300);
+}
+
+// "Recommandations sur l'écran d'accueil" off (ytaf-configuration
+// ttcLauncherRecommendations = false): an empty list right away, the home
+// page is ignored; back on, the last home page is sent again.
+function switchedOff() {
+  storage['ytaf-configuration'] = JSON.stringify({ ttcLauncherRecommendations: false });
+  sent = null;
+  const page3 = Object.assign({}, sandbox);
+  page3.fetch = function(url, init) {
+    if (url.indexOf('/youtubei/v1/browse') >= 0) {
+      return Promise.resolve({ ok: true, clone() { return { text: () => Promise.resolve(JSON.stringify(home)) }; } });
+    }
+    return sandbox.fetch(url, init);
+  };
+  page3.window = page3;
+  delete page3.__ttcLauncher;
+  vm.createContext(page3);
+  vm.runInContext(js, page3);
+  same(sent && sent.items, []);
+  sent = null;
+  const before = playerCalls.length;
+  page3.fetch('https://www.youtube.com/youtubei/v1/browse', { method: 'POST', body: '{"browseId":"default"}' });
+  setTimeout(() => {
+    assert.strictEqual(sent, null, 'nothing sent while off');
+    assert.strictEqual(playerCalls.length, before, 'no checks while off');
+    storage['ytaf-configuration'] = JSON.stringify({ ttcLauncherRecommendations: true });
+    page3.__ttcLauncher._syncEnabled();
+    setTimeout(() => {
+      same(sent && sent.items.map(i => i.id), ['AAAAAAAAAA1', 'AAAAAAAAAA6', 'BBBBBBBBBB1']);
+      // Off again: emptied at once.
+      storage['ytaf-configuration'] = JSON.stringify({ ttcLauncherRecommendations: false });
+      page3.__ttcLauncher._syncEnabled();
+      same(sent.items, []);
+      console.log('launcher_script_test: OK');
+    }, 300);
   }, 4300);
 }

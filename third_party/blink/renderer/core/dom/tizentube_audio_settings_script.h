@@ -84,7 +84,9 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     // there to try, off by default.
     ttcAudioUpscaler: 2,
     ttcAudioSonic: 0,
-    ttcAudioExciter: 0
+    ttcAudioExciter: 0,
+    // Home screen recommendations (tizentube_launcher_script.h).
+    ttcLauncherRecommendations: true
   };
   for (var band = 0; band < EQ_HZ.length; band++) DEFAULTS[eqKey(band)] = 0;
   // Configurations older than this are reset once to the defaults above.
@@ -526,6 +528,44 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     return null;
   }
 
+  // "Recommandations sur l'écran d'accueil": the switch read by
+  // tizentube_launcher_script.h. Off, the Apple TV Top Shelf shows the app's
+  // colored picture and the Android TV "TizenTube" channel is emptied.
+  var LAUNCHER = 'ttcLauncherRecommendations';
+  var LAUNCHER_TITLE = 'Recommandations sur l\'écran d\'accueil';
+  function launcherMenu() {
+    return menuCommand({
+      menuId: 'ttc-launcher-settings',
+      menuHeader: LAUNCHER_TITLE,
+      options: [
+        {
+          name: 'Afficher les recommandations',
+          subtitle: 'Apple TV : Top Shelf. Android TV : chaîne TizenTube. ' +
+                    'Désactivé : image TizenTube colorée',
+          value: LAUNCHER
+        }
+      ]
+    }, false, 0);
+  }
+  function launcherSettingItem() {
+    var config = readConfig() || DEFAULTS;
+    var on = config[LAUNCHER] !== false;
+    return {
+      settingActionRenderer: {
+        title: {runs: [{text: LAUNCHER_TITLE}]},
+        summary: {runs: [{text: 'Top Shelf (Apple TV), chaîne TizenTube ' +
+                                 '(Android TV) : ' +
+                                 (on ? 'Activées' : 'Désactivées')}]},
+        actionLabel: {runs: [{text: LAUNCHER_TITLE}]},
+        serviceEndpoint: launcherMenu(),
+        itemId: 'tizentube_launcher_open_action',
+        trackingParams: 'null',
+        thumbnail: {thumbnails: [
+          {url: 'https://www.gstatic.com/ytlr/img/parent_code.png'}]}
+      }
+    };
+  }
+
   function audioCategory() {
     var title = 'Amélioration du son';
     return {
@@ -545,7 +585,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
             thumbnail: {thumbnails: [
               {url: 'https://www.gstatic.com/ytlr/img/parent_code.png'}]}
           }
-        }]
+        }, launcherSettingItem()]
       }
     };
   }
