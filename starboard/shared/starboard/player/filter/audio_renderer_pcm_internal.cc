@@ -736,6 +736,11 @@ void AudioRendererPcm::ProcessAudioData() {
       int limited_frames = 0;
       float limiter_min_gain = 1.f;
       if (measure_effects) {
+        // Bandwidth of the decoded stream, before the effects can add treble.
+        TizenTubeDebugStats::AnalyzeAudio(
+            false, resampled_audio->data_as_float32(),
+            resampled_audio->frames(), resampled_audio->channels(),
+            output_sample_rate_);
         peak_in = TizenTubeDebugStats::Peak(
             resampled_audio->data_as_float32(),
             resampled_audio->frames() * resampled_audio->channels());
@@ -764,6 +769,10 @@ void AudioRendererPcm::ProcessAudioData() {
                 resampled_audio->frames() * resampled_audio->channels()),
             effects_ns, resampled_audio->frames(), output_sample_rate_,
             limited_frames, limiter_min_gain);
+        TizenTubeDebugStats::AnalyzeAudio(
+            true, resampled_audio->data_as_float32(),
+            resampled_audio->frames(), resampled_audio->channels(),
+            output_sample_rate_);
         if (audio_enhancer_) {
           char dynamics[96];
           snprintf(dynamics, sizeof(dynamics),

@@ -22,9 +22,14 @@ namespace blink {
 //  - video: codec, resolution, frame rate, itag, hardware or software
 //    decoder, output mode, measured and announced bitrate, network
 //    throughput, dropped frames, buffer;
-//  - audio: codec, format, PCM or Dolby passthrough, decoder, measured and
-//    announced bitrate, audio effect settings, peak levels before and after
-//    the effects (and whether the limiter works), their CPU cost, dropouts;
+//  - audio: codec, format, PCM or Dolby passthrough, decoder; the stream
+//    really played (itag, from the player or its requests), its real bitrate
+//    (compressed packets given to the decoder), the announced and file
+//    bitrates, the audio streams YouTube offers for the video, what the codec
+//    says (Opus mode and bandwidth, AAC profile), the measured bandwidth
+//    before and after the effects, the audio output (HDMI, AirPlay,
+//    Bluetooth...); audio effect settings, peak levels before and after the
+//    effects (and whether the limiter works), their CPU cost, dropouts;
 //  - CPU use of the app and of its busiest threads, core frequencies,
 //    temperature, memory.
 //
@@ -49,25 +54,189 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
   // ---------------------------------------------------------------------
   // Formats offered by YouTube (itag, declared bitrate), from the player
   // responses, to name the streams being played.
+  // The formats of the last player response, and those of the last few
+  // videos (the app also asks for the next video's in advance).
   var formats = [];
-  function rememberFormats(streamingData) {
+  var formatSets = [];
+  function rememberFormats(streamingData, videoId) {
     var list = streamingData.adaptiveFormats;
     var kept = [];
     for (var i = 0; i < list.length && kept.length < 80; i++) {
       var f = list[i];
       if (!f || typeof f.mimeType !== 'string') continue;
+      var track = f.audioTrack || {};
       kept.push({
         itag: f.itag,
         mime: f.mimeType,
         bitrate: f.averageBitrate || f.bitrate || 0,
+        peakBitrate: f.bitrate || 0,
+        contentLength: +f.contentLength || 0,
+        durationMs: +f.approxDurationMs || 0,
         width: f.width || 0,
         height: f.height || 0,
         fps: f.fps || 0,
         quality: f.qualityLabel || '',
-        drc: !!f.isDrc
+        audioQuality: f.audioQuality || '',
+        sampleRate: +f.audioSampleRate || 0,
+        channels: f.audioChannels || 0,
+        loudnessDb: typeof f.loudnessDb === 'number' ? f.loudnessDb : null,
+        track: track.id || '',
+        trackName: track.displayName || '',
+        drc: !!f.isDrc || /drc/i.test(f.xtags || '')
       });
     }
     formats = kept;
+    for (var j = 0; j < formatSets.length; j++) {
+      if (formatSets[j].videoId === videoId) formatSets.splice(j--, 1);
+    }
+    formatSets.push({videoId: videoId || '', formats: kept});
+    if (formatSets.length > 6) formatSets.shift();
+  }
+
+  // The set holding |itag| (with |contentLength| if known, which tells the
+  // videos apart), newest first; else the last one.
+  function formatSetFor(itag, contentLength) {
+    for (var pass = 0; pass < 2; pass++) {
+      for (var i = formatSets.length - 1; i >= 0; i--) {
+        var list = formatSets[i].formats;
+        for (var j = 0; j < list.length; j++) {
+          if (String(list[j].itag) !== String(itag)) continue;
+          if (pass === 0 && contentLength &&
+              list[j].contentLength !== contentLength) {
+            continue;
+          }
+          return {list: list, format: list[j]};
+        }
+      }
+    }
+    return {list: formats, format: null};
+  }
+
+  // ---------------------------------------------------------------------
+  // The streams really played: from the player ("stats for nerds" API), else
+  // from its media requests (googlevideo.com/videoplayback?itag=...&clen=
+  // ...&dur=...). With SABR (one request for all streams, the itag inside
+  // the body), only the player can tell.
+  var requested = {audio: null, video: null};
+  var sabrSeen = 0;
+  function onMediaRequest(url) {
+    if (typeof url !== 'string' || url.indexOf('videoplayback') < 0) return;
+    var query = url.split('?')[1] || '';
+    var params = {};
+    var pairs = query.split('&');
+    for (var i = 0; i < pairs.length; i++) {
+      var eq = pairs[i].indexOf('=');
+      if (eq <= 0) continue;
+      try {
+        params[pairs[i].slice(0, eq)] =
+            decodeURIComponent(pairs[i].slice(eq + 1).replace(/\+/g, ' '));
+      } catch (e) {}
+    }
+    if (params.sabr === '1' || /\/sabr\//.test(url)) sabrSeen = Date.now();
+    if (!params.itag) return;
+    var type = /^audio\//.test(params.mime || '') ? 'audio' :
+               /^video\//.test(params.mime || '') ? 'video' : null;
+    if (!type) {
+      var known = formatSetFor(params.itag, +params.clen || 0).format;
+      type = known ? known.mime.split('/')[0] : null;
+    }
+    if (type !== 'audio' && type !== 'video') return;
+    requested[type] = {
+      itag: params.itag,
+      contentLength: +params.clen || 0,
+      duration: +params.dur || 0,
+      mime: params.mime || '',
+      xtags: params.xtags || '',
+      time: Date.now()
+    };
+  }
+
+  function hookRequests() {
+    var XHR = window.XMLHttpRequest;
+    if (XHR && XHR.prototype && XHR.prototype.open) {
+      var open = XHR.prototype.open;
+      XHR.prototype.open = function(method, url) {
+        try {
+          onMediaRequest(String(url));
+        } catch (e) {}
+        return open.apply(this, arguments);
+      };
+    }
+    if (typeof window.fetch === 'function') {
+      var fetch = window.fetch;
+      window.fetch = function(input) {
+        try {
+          onMediaRequest(typeof input === 'string' ? input :
+                         input && input.url ? String(input.url) :
+                         String(input));
+        } catch (e) {}
+        return fetch.apply(this, arguments);
+      };
+    }
+  }
+  hookRequests();
+
+  // The player's own report, as in its "stats for nerds": e.g. codecs
+  // "vp09.00.51.08 (308) / opus (251)", or afmt "251".
+  var playerElement = null;
+  function playerReport() {
+    var candidates = [];
+    if (playerElement && playerElement.isConnected !== false) {
+      candidates.push(playerElement);
+    }
+    var found = document.querySelectorAll ?
+        document.querySelectorAll(
+            '#movie_player, .html5-video-player, ytlr-player') : [];
+    for (var i = 0; i < found.length; i++) candidates.push(found[i]);
+    for (var j = 0; j < candidates.length; j++) {
+      var player = candidates[j];
+      var report = {};
+      try {
+        if (typeof player.getStatsForNerds === 'function') {
+          var nerds = player.getStatsForNerds() || {};
+          var m = /\((\d+)\)\s*\/\s*[^(]*\((\d+)\)/.exec(nerds.codecs || '');
+          if (m) {
+            report.videoItag = m[1];
+            report.audioItag = m[2];
+          }
+        }
+        if (!report.audioItag && typeof player.getVideoStats === 'function') {
+          var stats = player.getVideoStats() || {};
+          if (stats.afmt) report.audioItag = String(stats.afmt);
+          if (stats.fmt) report.videoItag = String(stats.fmt);
+        }
+      } catch (e) {}
+      if (report.audioItag) {
+        playerElement = player;
+        return report;
+      }
+    }
+    return {};
+  }
+
+  // The audio stream played: its itag, where we know it from, and its format.
+  function playedAudio(ainfo, nativeCodec) {
+    var report = playerReport();
+    var request = requested.audio;
+    var recent = request && Date.now() - request.time < 120000;
+    var itag = report.audioItag || (recent ? request.itag : '');
+    var source = report.audioItag ? 'lecteur' : itag ? 'requêtes' : '';
+    var set = itag ? formatSetFor(itag, recent && request.itag === itag ?
+                                            request.contentLength : 0) :
+                     {list: formats, format: null};
+    var format = set.format;
+    if (!format) {
+      format = findFormat('audio', ainfo ? ainfo.mime : nativeCodec || '', 0);
+      source = format ? 'supposé (même codec)' : source;
+    }
+    return {
+      itag: itag || (format ? String(format.itag) : ''),
+      source: source,
+      format: format,
+      list: set.list,
+      request: recent && (!itag || request.itag === itag) ? request : null,
+      sabr: Date.now() - sabrSeen < 120000
+    };
   }
 
   function codecFamily(text) {
@@ -196,7 +365,8 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     try {
       if (result && result.streamingData &&
           Array.isArray(result.streamingData.adaptiveFormats)) {
-        rememberFormats(result.streamingData);
+        rememberFormats(result.streamingData,
+                        result.videoDetails && result.videoDetails.videoId);
       }
     } catch (e) {}
     return result;
@@ -207,10 +377,13 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
   function fixed(value, decimals) {
     return value.toFixed(decimals).replace('.', ',');
   }
+  // With a no-break space, so that wrap() keeps the unit with its number.
   function rate(bitsPerSecond) {
     if (!(bitsPerSecond > 0)) return '—';
-    if (bitsPerSecond >= 1e6) return fixed(bitsPerSecond / 1e6, 2) + ' Mb/s';
-    return Math.round(bitsPerSecond / 1000) + ' kb/s';
+    if (bitsPerSecond >= 1e6) {
+      return fixed(bitsPerSecond / 1e6, 2) + '\u00a0Mb/s';
+    }
+    return Math.round(bitsPerSecond / 1000) + '\u00a0kb/s';
   }
   function db(value) {
     if (typeof value !== 'number') return '—';
@@ -324,6 +497,41 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     if (exciter > 0) on.push('Exciter (Aphex) ' + (STRENGTH[exciter] || exciter));
     if (num(v.output)) on.push('sortie ' + signedDb(num(v.output)));
     return on;
+  }
+
+  var AUDIO_QUALITY = {
+    AUDIO_QUALITY_ULTRALOW: 'très basse',
+    AUDIO_QUALITY_LOW: 'basse',
+    AUDIO_QUALITY_MEDIUM: 'moyenne',
+    AUDIO_QUALITY_HIGH: 'haute'
+  };
+
+  function audioCodecName(mime) {
+    var family = codecFamily(mime);
+    if (family === 'mp4a') {
+      // mp4a.40.5 / .29: HE-AAC (SBR), the low bitrate AAC.
+      return /mp4a\.40\.(5|29)\b/.test(mime) ? 'he-aac' : 'aac';
+    }
+    return family || codecOf(mime);
+  }
+
+  function shortRate(bitsPerSecond) {
+    return Math.round(bitsPerSecond / 1000) + 'k';
+  }
+
+  // The audio streams offered for the video (in the played one's language,
+  // if several), best first, the played one marked.
+  function offeredAudio(list, played) {
+    var track = played && played.track;
+    var audio = [];
+    for (var i = 0; i < list.length; i++) {
+      var f = list[i];
+      if (f.mime.indexOf('audio/') !== 0) continue;
+      if (track && f.track && f.track !== track) continue;
+      audio.push(f);
+    }
+    audio.sort(function(a, b) { return b.bitrate - a.bitrate; });
+    return audio;
   }
 
   function codecOf(mime) {
@@ -453,6 +661,112 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
                               NORMAL];
   }
 
+  // What audio is really played, and how good it is.
+  var bandwidthHistory = [];
+  function audioStreamLines(lines, na, ainfo, played, bandwidthIn) {
+    var aformat = played.format;
+    if (aformat) {
+      var what = [];
+      what.push('Flux itag ' + aformat.itag + ' ' +
+                audioCodecName(aformat.mime));
+      if (aformat.sampleRate) what.push(hz(aformat.sampleRate));
+      if (aformat.channels) {
+        what.push(aformat.channels === 1 ? 'mono' :
+                  aformat.channels === 2 ? 'stéréo' :
+                  aformat.channels + ' canaux');
+      }
+      if (aformat.audioQuality) {
+        what.push('qualité ' + (AUDIO_QUALITY[aformat.audioQuality] ||
+                                aformat.audioQuality.toLowerCase()));
+      }
+      if (aformat.drc) what.push('volume stable (DRC)');
+      if (aformat.trackName) what.push(aformat.trackName);
+      lines.push(['  ' + what.join(' · ') +
+                  (played.source ? ' [' + played.source + ']' : ''),
+                  /supposé/.test(played.source) ? WARN : NORMAL]);
+    } else if (played.sabr) {
+      lines.push(['  Flux : inconnu (YouTube en SABR, lecteur muet)', WARN]);
+    }
+
+    // Bitrates: real (compressed packets decoded), announced, file average,
+    // and the old Media Source estimate.
+    var real = typeof na.encodedKbps === 'number' ? na.encodedKbps * 1000 : 0;
+    var parts = [];
+    if (real) {
+      parts.push('Débit réel ' + rate(real) +
+                 (typeof na.encodedAvgKbps === 'number' &&
+                          na.encodedSeconds >= 5 ?
+                      ' (moy. ' + rate(na.encodedAvgKbps * 1000) + ' sur ' +
+                          na.encodedSeconds + ' s)' : ''));
+    } else {
+      parts.push('Débit ' + rate(mediaBitrate(ainfo)));
+    }
+    if (aformat && aformat.bitrate) parts.push('annoncé ' + rate(aformat.bitrate));
+    var request = played.request;
+    var fileRate = request && request.contentLength && request.duration ?
+        request.contentLength * 8 / request.duration :
+        aformat && aformat.contentLength && aformat.durationMs ?
+        aformat.contentLength * 8000 / aformat.durationMs : 0;
+    if (fileRate) parts.push('fichier ' + rate(fileRate));
+    if (ainfo || aformat || real) {
+      var shown = real || (aformat && aformat.bitrate) || 0;
+      lines.push(['  ' + parts.join(' · '),
+                  shown && shown < 96000 ? WARN : NORMAL]);
+    }
+
+    // What YouTube offers: is the best one played?
+    var offered = offeredAudio(played.list || [], aformat);
+    if (offered.length) {
+      var items = [];
+      for (var i = 0; i < offered.length && items.length < 6; i++) {
+        var f = offered[i];
+        var mine = aformat && String(f.itag) === String(aformat.itag) &&
+                   f.drc === aformat.drc;
+        items.push((mine ? '▶' : '') + f.itag + ' ' + audioCodecName(f.mime) +
+                   ' ' + shortRate(f.bitrate) + (f.drc ? ' drc' : ''));
+      }
+      var best = offered[0];
+      var notBest = aformat && best.bitrate > aformat.bitrate * 1.2;
+      lines.push(['  Proposés ' + items.join(' · '),
+                  notBest ? WARN : NORMAL]);
+      if (notBest) {
+        lines.push(['  YouTube ne joue pas son meilleur flux (itag ' +
+                    best.itag + ', ' + rate(best.bitrate) + ')', WARN]);
+      }
+    }
+
+    if (na.codecDetail) {
+      lines.push(['  Codec ' + na.codecDetail,
+                  /HE-AAC|bande (4|6|8|12) kHz/.test(na.codecDetail) ? WARN :
+                                                                      NORMAL]);
+    }
+    // The highest of the last 5 measurements: quiet passages have little
+    // treble, the codec's cut shows on the loud ones.
+    if (bandwidthIn) {
+      bandwidthHistory.push([bandwidthIn.inHz || -1, bandwidthIn.outHz || -1]);
+      if (bandwidthHistory.length > 5) bandwidthHistory.shift();
+    }
+    var bandwidth = {inHz: -1, outHz: -1};
+    for (var h = 0; h < bandwidthHistory.length; h++) {
+      bandwidth.inHz = Math.max(bandwidth.inHz, bandwidthHistory[h][0]);
+      bandwidth.outHz = Math.max(bandwidth.outHz, bandwidthHistory[h][1]);
+    }
+    if (bandwidth.inHz > 0 || bandwidth.outHz > 0) {
+      var khz = function(value) {
+        return value > 0 ? fixed(value / 1000, 1) + ' kHz' : '—';
+      };
+      lines.push(['  Bande passante ' + khz(bandwidth.inHz) +
+                  (bandwidth.outHz > 0 ?
+                       ' → après effets ' + khz(bandwidth.outHz) : ''),
+                  bandwidth.inHz > 0 && bandwidth.inHz < 15000 ? WARN :
+                                                                  NORMAL]);
+    }
+    if (na.output) {
+      lines.push(['  Sortie ' + na.output,
+                  /Bluetooth/.test(na.output) ? WARN : NORMAL]);
+    }
+  }
+
   function collect() {
     var now = Date.now();
     var n = nativeStats() || {};
@@ -527,17 +841,14 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     // Audio.
     var na = n.audio || {};
     var ainfo = streams.audio;
-    var aformat = ainfo && findFormat('audio', ainfo.mime, 0);
+    var played = playedAudio(ainfo, na.codec);
+    var aformat = played.format;
     var passthrough = na.path === 'Passthrough';
     lines.push(['AUDIO  ' + (na.codec || codecOf(ainfo && ainfo.mime)) +
                 (na.format ? ' · ' + na.format : '') +
                 (na.path ? ' · ' + na.path : '') +
-                (aformat ? ' · itag ' + aformat.itag : ''), HEAD]);
-    if (ainfo || aformat) {
-      lines.push(['  Débit ' + rate(mediaBitrate(ainfo)) +
-                  (aformat && aformat.bitrate ?
-                       ' (annoncé ' + rate(aformat.bitrate) + ')' : '')]);
-    }
+                (played.itag ? ' · itag ' + played.itag : ''), HEAD]);
+    audioStreamLines(lines, na, ainfo, played, n.bandwidth);
     if (na.decoder) lines.push(['  Décodeur ' + na.decoder]);
     if (passthrough) {
       lines.push(['  Effets : sans effet, flux Dolby envoyé tel quel à ' +
@@ -630,6 +941,7 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     setNativeEnabled(true);
     nativeStats();  // Starts the CPU measurement window.
     last = null;
+    bandwidthHistory = [];
     tick();
     timer = setInterval(tick, REFRESH_MS);
   }
@@ -732,10 +1044,12 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     // Formatting, for tests.
     describeEffects: describeEffects,
     wrap: wrap,
+    collect: collect,
     // Raw values, for logcat or the remote inspector.
     snapshot: function() {
       return {native: nativeStats(), video: streams.video,
-              audio: streams.audio, formats: formats};
+              audio: streams.audio, formats: formats,
+              requested: requested, player: playerReport()};
     }
   };
 })();)JS";
