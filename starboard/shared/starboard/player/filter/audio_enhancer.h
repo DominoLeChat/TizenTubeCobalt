@@ -15,6 +15,9 @@
 // AudioEnhancer: a small Viper4Android-style effect chain for decoded (PCM)
 // audio, light enough for a TV box CPU. Processing order:
 //
+//  0. Codec artifact reduction (CodecArtifactReducer): turns down the
+//     quantization noise that Opus/AAC leave between the partials of tonal
+//     music. Adds 21 ms of latency while it is on.
 //  1. Preamp (dB).
 //  2. 10-band graphic equalizer, 31 Hz to 16 kHz, peaking filters (Q 1.41,
 //     one octave), +/-12 dB per band.
@@ -26,6 +29,12 @@
 //       band (2x-4x its frequency), which the ear hears as bass even on small
 //       TV speakers that can't reproduce the fundamental.
 //  4. Clarity: peaking filter (Q 0.7) on the upper mids.
+//  4b. Sonic maximizer (BBE-like): the band below 150 Hz is delayed by
+//     2.5 ms and the mids by 0.5 ms behind the treble, as the BBE process
+//     does to undo the lag of a speaker's treble, and the treble above
+//     2.4 kHz gets a boost that backs off when it is already loud.
+//  4c. Exciter (Aphex Aural Exciter-like): harmonics of the band above
+//     3 kHz, mixed in quietly above 5 kHz, for presence and air.
 //  5. Treble restoration (DSEE-like): harmonics of the band below the
 //     restoration frequency regenerate the treble that lossy codecs cut.
 //  6. Stereo width (side gain) and headphone crossfeed (bs2b presets).
@@ -44,6 +53,8 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+
+#include "starboard/shared/starboard/player/filter/codec_artifact_reducer.h"
 
 namespace starboard {
 
@@ -82,14 +93,20 @@ struct AudioEnhancerSettings {
   float width_db = 0;          // [0, 12]
   int crossfeed = kCrossfeedOff;
   float output_db = 0;  // [-12, 12]
+  // Levels from 0 (off) to 3 (strong).
+  int artifact_reduction = 0;
+  int sonic = 0;
+  int exciter = 0;
 
   // Builds settings from the flat list of values sent by the web page, in
   // this order: enabled, preamp_db, eq_db[10], bass_mode, bass_db, bass_hz,
   // clarity_db, clarity_hz, treble_db, treble_hz, comp_threshold_db,
   // comp_ratio, agc_target_db, agc_max_gain_db, width_db, crossfeed,
-  // output_db. Missing values keep their defaults.
+  // output_db, artifact_reduction, sonic, exciter. Missing values keep their
+  // defaults.
   static AudioEnhancerSettings FromValues(const double* values, size_t count);
-  static constexpr size_t kValueCount = 26;
+  static constexpr size_t kValueCount = 29;
+  static constexpr int kMaxLevel = 3;
 
   AudioEnhancerSettings Clamped() const;
   bool IsTrebleOn() const { return treble_db >= -40.f; }
@@ -164,6 +181,15 @@ class AudioEnhancer {
     Biquad bass_harmonic_band[2];
     float bass_envelope = 0;
     Biquad clarity_peak;
+    Biquad sonic_low_pass[2];
+    Biquad sonic_high_pass[2];
+    float sonic_envelope = 0;
+    // Delay lines of the sonic maximizer's low and mid bands.
+    std::vector<float> sonic_low_delay;
+    std::vector<float> sonic_mid_delay;
+    Biquad exciter_source_hp[2];
+    Biquad exciter_harmonic_hp;
+    float exciter_envelope = 0;
     Biquad treble_source_hp[2];
     Biquad treble_harmonic_hp[2];
     float treble_envelope = 0;
@@ -189,6 +215,14 @@ class AudioEnhancer {
   const int lfe_channel_;
   std::vector<ChannelState> states_;
   std::vector<float> dry_;
+  CodecArtifactReducer artifact_reducer_;
+  // Sonic maximizer delays, in frames, and the write positions of its delay
+  // lines (which hold one frame more than the delay).
+  int sonic_low_delay_ = 0;
+  int sonic_mid_delay_ = 0;
+  int sonic_low_position_ = 0;
+  int sonic_mid_position_ = 0;
+  bool sonic_running_ = false;
   // EQ bands at or above Nyquist are skipped.
   bool eq_band_usable_[AudioEnhancerSettings::kEqBands] = {};
 
@@ -211,6 +245,9 @@ class AudioEnhancer {
   float output_gain_ = 1;
   float side_gain_ = 1;
   float treble_gain_ = 0;
+  float sonic_gain_ = 0;    // Treble boost, linear, minus 1.
+  float sonic_bass_ = 0;    // Bass contour, linear, minus 1.
+  float exciter_gain_ = 0;
   // Wet/dry mix, for clickless on/off.
   float mix_ = 0;
   bool active_ = false;

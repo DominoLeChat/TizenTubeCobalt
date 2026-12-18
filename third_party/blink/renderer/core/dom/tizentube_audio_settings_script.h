@@ -62,6 +62,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   var TREBLE_LEVEL_DB = [TREBLE_OFF, -24, -21, -18, -15, -12, -9];
   var TREBLE_HZ = 10000;
   var BASS_MODES = ['Naturel', 'Dynamique', 'Psychoacoustique'];
+  var STRENGTHS = ['Désactivé', 'Léger', 'Moyen', 'Fort'];
   var CROSSFEEDS = ['Désactivé', 'Meier (léger)', 'Chu Moy (moyen)',
                     'bs2b (fort)'];
 
@@ -84,6 +85,11 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     ttcAudioWidthDb: 0,
     ttcAudioCrossfeed: 0,
     ttcAudioOutputDb: 0,
+    // Codec artifact cleaning, medium; the BBE- and Aphex-like effects are
+    // there to try, off by default.
+    ttcAudioArtifactReduction: 2,
+    ttcAudioSonic: 0,
+    ttcAudioExciter: 0,
     ttcVideoUpscale: false
   };
   for (var band = 0; band < EQ_HZ.length; band++) DEFAULTS[eqKey(band)] = 0;
@@ -223,7 +229,10 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
       number(config, 'ttcAudioAgcMaxGainDb'),
       number(config, 'ttcAudioWidthDb'),
       number(config, 'ttcAudioCrossfeed'),
-      number(config, 'ttcAudioOutputDb')
+      number(config, 'ttcAudioOutputDb'),
+      number(config, 'ttcAudioArtifactReduction'),
+      number(config, 'ttcAudioSonic'),
+      number(config, 'ttcAudioExciter')
     ]);
   }
 
@@ -416,18 +425,37 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   }
 
   function clarityMenu(config) {
-    return submenu('Clarté et aigus', 'Présence des voix, aigus recréés',
-                   'clarity', [
+    return submenu('Clarté', 'Présence des voix', 'clarity', [
       valueMenu(config, 'Clarté', 'ttcAudioClarityDb', range(0, 12, 1),
                 formatBoost, 'Filtre en cloche large (Q 0,7) sur le ' +
                 'haut-médium'),
       valueMenu(config, 'Fréquence de clarté', 'ttcAudioClarityHz',
                 [1000, 1500, 2000, 2500, 3000, 3500, 4000, 5000, 6000, 8000],
-                formatHz, 'Fréquence centrale du filtre'),
+                formatHz, 'Fréquence centrale du filtre')
+    ]);
+  }
+
+  function restorationMenu(config) {
+    return submenu('Restauration du son compressé',
+                   'Anti-artefacts, Sonic (type BBE), Exciter (type Aphex)',
+                   'restoration', [
+      valueMenu(config, 'Anti-artefacts', 'ttcAudioArtifactReduction',
+                [0, 1, 2, 3], formatName(STRENGTHS),
+                'Retire le bruit granuleux que la compression (Opus, AAC) ' +
+                'laisse entre les notes, le son « robotique ». Retarde le ' +
+                'son de 21 ms'),
       valueMenu(config, 'Aigus recréés', 'ttcAudioTrebleLevel',
                 range(0, 6, 1), formatLevel,
                 'Recrée les aigus coupés par la compression, comme le DSEE ' +
-                'de Sony (+1 = léger, +6 = fort)')
+                'de Sony (+1 = léger, +6 = fort)'),
+      valueMenu(config, 'Sonic (type BBE)', 'ttcAudioSonic', [0, 1, 2, 3],
+                formatName(STRENGTHS),
+                'Remet graves et aigus en phase (graves retardés de ' +
+                '2,5 ms) et ravive les aigus quand ils sont faibles'),
+      valueMenu(config, 'Exciter (type Aphex)', 'ttcAudioExciter',
+                [0, 1, 2, 3], formatName(STRENGTHS),
+                'Ajoute des harmoniques discrètes au-dessus de 5 kHz : ' +
+                'présence et air')
     ]);
   }
 
@@ -484,6 +512,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
         value: ENABLED
       },
       presetsMenu(config),
+      restorationMenu(config),
       equalizerMenu(config),
       bassMenu(config),
       clarityMenu(config),
