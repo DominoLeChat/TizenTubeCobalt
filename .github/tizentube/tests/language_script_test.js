@@ -77,50 +77,63 @@ test('maps device tags to YouTube hl codes', () => {
   }
 });
 
-test('English page on a French TV: cookie written and one reload', () => {
+const DONE = (extra) => JSON.stringify(Object.assign({done: true}, extra || {}));
+
+test('first launch, English page on a French TV: cookie written and one reload', () => {
   const r = run({lang: 'fr-FR', hl: 'en'});
   assert.strictEqual(r.reloads, 1);
   assert.strictEqual(r.written.length, 1);
   assert.match(r.written[0], /^PREF=hl=fr; expires=/);
   assert.strictEqual(r.state.result, 'reload');
-  assert.strictEqual(JSON.parse(r.storage.get('tizentube.autolanguage')).hl, 'fr');
+  const saved = JSON.parse(r.storage.get('tizentube.autolanguage'));
+  assert.strictEqual(saved.done, true);
+  assert.strictEqual(saved.hl, 'fr');
 });
 
-test('after the reload the page is French: nothing more happens', () => {
+test('second launch (page now French): nothing happens', () => {
   const first = run({lang: 'fr-FR', hl: 'en'});
   const r = run({lang: 'fr-FR', hl: 'fr', cookie: 'PREF=hl=fr',
                  storage: {'tizentube.autolanguage': first.storage.get('tizentube.autolanguage')}});
   assert.strictEqual(r.reloads, 0);
   assert.strictEqual(r.written.length, 0);
-  assert.strictEqual(r.state.result, 'ok');
+  assert.strictEqual(r.state.result, 'done-before');
 });
 
-test('server ignores the cookie: no reload loop', () => {
+test('server ignores the cookie: still only one reload ever', () => {
   const first = run({lang: 'fr-FR', hl: 'en'});
   const r = run({lang: 'fr-FR', hl: 'en', cookie: 'PREF=hl=fr',
                  storage: {'tizentube.autolanguage': first.storage.get('tizentube.autolanguage')}});
   assert.strictEqual(r.reloads, 0);
-  assert.strictEqual(r.state.result, 'not-applied');
+  assert.strictEqual(r.written.length, 0);
 });
 
-test('already French from Accept-Language: no cookie, no reload', () => {
-  const r = run({lang: 'fr-FR', hl: 'fr'});
+test('after the first launch a language picked by the user is never changed', () => {
+  const r = run({lang: 'fr-FR', hl: 'en', cookie: 'PREF=hl=en', storage: {'tizentube.autolanguage': DONE({hl: 'fr'})}});
+  assert.strictEqual(r.reloads, 0);
+  assert.strictEqual(r.written.length, 0);
+  assert.strictEqual(r.state.result, 'done-before');
+});
+
+test('after the first launch a device language change is not followed', () => {
+  const r = run({lang: 'de-DE', hl: 'fr', cookie: 'PREF=hl=fr', storage: {'tizentube.autolanguage': DONE({hl: 'fr'})}});
   assert.strictEqual(r.reloads, 0);
   assert.strictEqual(r.written.length, 0);
 });
 
-test('a language picked in YouTube settings wins', () => {
+test('first launch already French from Accept-Language: language pinned, no reload', () => {
+  const r = run({lang: 'fr-FR', hl: 'fr'});
+  assert.strictEqual(r.reloads, 0);
+  assert.strictEqual(r.written.length, 1);
+  assert.match(r.written[0], /^PREF=hl=fr;/);
+  assert.strictEqual(JSON.parse(r.storage.get('tizentube.autolanguage')).done, true);
+});
+
+test('first launch with a language already picked by hand: kept', () => {
   const r = run({lang: 'fr-FR', hl: 'en', cookie: 'PREF=hl=en'});
   assert.strictEqual(r.reloads, 0);
   assert.strictEqual(r.written.length, 0);
   assert.strictEqual(r.state.result, 'user-choice');
-});
-
-test('a manual pick after an automatic one still wins', () => {
-  const r = run({lang: 'fr-FR', hl: 'de', cookie: 'PREF=hl=de',
-                 storage: {'tizentube.autolanguage': JSON.stringify({hl: 'fr'})}});
-  assert.strictEqual(r.reloads, 0);
-  assert.strictEqual(r.state.result, 'user-choice');
+  assert.strictEqual(JSON.parse(r.storage.get('tizentube.autolanguage')).done, true);
 });
 
 test('server PREF cookie with other fields is not a user choice', () => {
@@ -128,24 +141,17 @@ test('server PREF cookie with other fields is not a user choice', () => {
   assert.strictEqual(r.reloads, 1);
 });
 
-test('device language changed later: follows it again', () => {
-  const r = run({lang: 'de-DE', hl: 'fr', cookie: 'PREF=hl=fr',
-                 storage: {'tizentube.autolanguage': JSON.stringify({hl: 'fr', device: 'fr-FR'})}});
-  assert.strictEqual(r.reloads, 1);
-  assert.match(r.written[0], /^PREF=hl=de;/);
-});
-
-test('video playing: cookie only, applied at next launch', () => {
+test('first launch during a video: cookie only, shown at next launch', () => {
   const r = run({lang: 'fr-FR', hl: 'en', playing: true});
   assert.strictEqual(r.reloads, 0);
   assert.strictEqual(r.written.length, 1);
   assert.strictEqual(r.state.result, 'next-launch');
 });
 
-test('English TV on an English page: nothing to do', () => {
+test('English TV on an English page: pinned to English, no reload', () => {
   const r = run({lang: 'en-US', hl: 'en'});
   assert.strictEqual(r.reloads, 0);
-  assert.strictEqual(r.written.length, 0);
+  assert.strictEqual(r.written.length, 1);
 });
 
 test('unsupported device language changes nothing', () => {

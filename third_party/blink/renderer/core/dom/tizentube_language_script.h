@@ -26,18 +26,15 @@ namespace blink {
 // until the user picked a language in YouTube's settings (which the TizenTube
 // userscript stores as the cookie PREF=hl=xx, see I18N_LANGUAGE there).
 //
-// Once the page has its yt.config_.HL, this script compares it with the
-// device language (navigator.language, which Cobalt sets from the device).
-// When they differ, it stores the same cookie the settings menu stores and
-// reloads the page once (or waits for the next launch while a video plays).
-//
-// A language picked by hand in YouTube's settings always wins: the script
-// remembers the value it wrote (localStorage "tizentube.autolanguage"), and a
-// PREF cookie "hl=xx" holding another value is the user's choice. If the device
-// language changes later, the interface follows it again, unless the user had
-// picked a language by hand. A language YouTube does not offer changes
-// nothing. At most one reload per 10 minutes, so a server that ignores the
-// cookie cannot cause a reload loop.
+// Only at the very first launch: once the page has its yt.config_.HL, this
+// script compares it with the device language (navigator.language, which
+// Cobalt sets from the device), stores that language in the same cookie the
+// settings menu stores, and when the page was in another language reloads it
+// once (or lets the next launch show it, if a video already plays). Then it records that the first launch
+// is done (localStorage "tizentube.autolanguage") and never changes the
+// language again: from then on only the user changes it, in YouTube's
+// settings. A language already picked by hand (a PREF cookie "hl=xx") is kept
+// as it is, and a device language YouTube does not offer changes nothing.
 //
 // From the remote inspector: window.__ttcAutoLanguage.state().
 inline constexpr char kTizenTubeLanguageScript[] = R"JS((function() {
@@ -47,7 +44,6 @@ inline constexpr char kTizenTubeLanguageScript[] = R"JS((function() {
   if (!/(^|\.)youtube\.com$/.test(host)) return;
 
   var STATE_KEY = 'tizentube.autolanguage';
-  var RELOAD_GUARD_MS = 10 * 60 * 1000;
   var POLL_MS = 500;
   var MAX_WAIT_MS = 60 * 1000;
   var LOG = '[TizenTube language]';
@@ -172,40 +168,34 @@ inline constexpr char kTizenTubeLanguageScript[] = R"JS((function() {
   var last = {result: 'pending'};
 
   function decide() {
+    var state = loadState();
+    if (state.done) return {result: 'done-before', stored: state};
     var device = deviceLanguage();
     var current = pageHl();
     var cookies = plainPrefHls();
-    var state = loadState();
     var info = {device: device.tag, wanted: device.hl, page: current,
-                cookie: cookies.join(','), saved: state.hl || ''};
-    if (!device.hl) return Object.assign(info, {result: 'unsupported'});
-    for (var i = 0; i < cookies.length; i++) {
-      if (cookies[i] !== state.hl) {
-        return Object.assign(info, {result: 'user-choice'});
-      }
+                cookie: cookies.join(',')};
+    var done = {done: true, at: Date.now(), device: device.tag, page: current};
+    if (!device.hl) {
+      saveState(done);
+      return Object.assign(info, {result: 'unsupported'});
     }
+    if (cookies.length) {
+      saveState(done);
+      return Object.assign(info, {result: 'user-choice'});
+    }
+    // The cookie is written even when the page already has the right
+    // language: it pins the language, so that a later change of the device
+    // language (sent in Accept-Language) does not change YouTube's either.
+    setPrefCookieHl(device.hl);
+    done.hl = device.hl;
+    saveState(done);
     if (current.toLowerCase() === device.hl.toLowerCase()) {
       return Object.assign(info, {result: 'ok'});
     }
-    setPrefCookieHl(device.hl);
-    var now = Date.now();
-    var recent = state.reloadHl === device.hl && state.reloadAt &&
-        now - state.reloadAt >= 0 && now - state.reloadAt < RELOAD_GUARD_MS;
-    var next = {hl: device.hl, device: device.tag,
-                reloadHl: state.reloadHl, reloadAt: state.reloadAt};
-    if (recent) {
-      saveState(next);
-      return Object.assign(info, {result: 'not-applied'});
-    }
-    if (videoPlaying()) {
-      saveState(next);
-      return Object.assign(info, {result: 'next-launch'});
-    }
-    next.reloadHl = device.hl;
-    next.reloadAt = now;
-    saveState(next);
-    console.log(LOG, 'interface in "' + current + '", device in "' +
-        device.tag + '": switching to "' + device.hl + '"');
+    if (videoPlaying()) return Object.assign(info, {result: 'next-launch'});
+    console.log(LOG, 'first launch: interface in "' + current +
+        '", device in "' + device.tag + '": switching to "' + device.hl + '"');
     window.location.reload();
     return Object.assign(info, {result: 'reload'});
   }
