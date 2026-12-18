@@ -27,7 +27,7 @@ On both platforms:
 - 🔺 **DeArrow**: remove clickbait titles and thumbnails.
 - ⏭️ **Speed control**: adjust playback speed to your preference.
 - 🔊 **Sound enhancement**: 10-band equalizer with presets, bass modes, dynamics, crossfeed and treble restoration, from the player's settings.
-- 🔍 **Video upscale** (off by default): Apple's AI super-resolution on Apple TV, the device's own AI upscaling on Android TV (SHIELD TV).
+- 🔍 **Video upscale** (always on, no setting): Apple's AI super-resolution on Apple TV (tvOS 26+); on Android TV, use the device's own AI upscaling (SHIELD TV: system setting "AI upscaling").
 - 🏷️ **4K / 8K / HDR badges** on video thumbnails, next to the views and date.
 - 🏠 **Recommendations on the home screen**, with age-restricted videos filtered out.
 - 🐞 **Debug overlay**: codec, decoder, bitrates, dropped frames, picture/sound sync, audio chain, CPU and memory, from the player's settings.
