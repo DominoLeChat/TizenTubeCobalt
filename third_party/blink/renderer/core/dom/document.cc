@@ -185,6 +185,7 @@
 #include "third_party/blink/renderer/core/dom/tizentube_audio_settings_script.h"
 #include "third_party/blink/renderer/core/dom/tizentube_bundled_userscript.h"
 #include "third_party/blink/renderer/core/dom/tizentube_debug_overlay_script.h"
+#include "third_party/blink/renderer/core/dom/tizentube_language_script.h"
 #include "third_party/blink/renderer/core/dom/tizentube_launcher_script.h"
 #include "third_party/blink/renderer/core/dom/tizentube_quality_badge_script.h"
 #include "third_party/blink/renderer/core/dom/tizentube_update_notice_script.h"
@@ -4089,6 +4090,10 @@ void Document::ImplicitClose() {
         // home screen channel on Android TV), filtered for adult content.
         ClassicScript::CreateUnspecifiedScript(
             String::FromUTF8(kTizenTubeLauncherScript))
+            ->RunScript(window);
+        // Interface in the language of the TV, like the official app.
+        ClassicScript::CreateUnspecifiedScript(
+            String::FromUTF8(kTizenTubeLanguageScript))
             ->RunScript(window);
         // "4K" / "HDR" badges on video thumbnails.
         ClassicScript::CreateUnspecifiedScript(
