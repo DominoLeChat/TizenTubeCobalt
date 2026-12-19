@@ -36,6 +36,10 @@ namespace blink {
 // settings. A language already picked by hand (a PREF cookie "hl=xx") is kept
 // as it is, and a device language YouTube does not offer changes nothing.
 //
+// Updating to a build with a new RESET_ID (v2.5) does that first-launch step
+// once more, even over a language picked before; then again only the user
+// changes it.
+//
 // It also makes the language picked in YouTube's settings stick (see
 // setPrefCookieHl() and hookCookieWrites()), and puts the language that was
 // set back if the page ever comes up in another one (keepLanguage()).
@@ -48,6 +52,9 @@ inline constexpr char kTizenTubeLanguageScript[] = R"JS((function() {
   if (!/(^|\.)youtube\.com$/.test(host)) return;
 
   var STATE_KEY = 'tizentube.autolanguage';
+  // Bump to set the device language once more at the next update, even over a
+  // language the user picked (Clément asked for it at the update to 2.5).
+  var RESET_ID = 'v2.5';
   var RESTORE_GUARD_MS = 10 * 60 * 1000;
   var POLL_MS = 500;
   var MAX_WAIT_MS = 60 * 1000;
@@ -217,6 +224,7 @@ inline constexpr char kTizenTubeLanguageScript[] = R"JS((function() {
           setPrefCookieHl(hl);
           var state = loadState();
           state.done = true;
+          state.reset = RESET_ID;
           state.user = hl;
           state.userAt = Date.now();
           saveState(state);
@@ -307,18 +315,23 @@ inline constexpr char kTizenTubeLanguageScript[] = R"JS((function() {
 
   function decide() {
     var state = loadState();
-    if (state.done) return keepLanguage(state);
+    if (state.done && state.reset === RESET_ID) return keepLanguage(state);
+    // Not done yet (first launch), or done by a build older than RESET_ID:
+    // set the device language once, whatever was chosen before.
+    var resetting = !!state.done;
     var device = deviceLanguage();
     var current = pageHl();
     var cookies = plainPrefHls();
     var info = {device: device.tag, wanted: device.hl, page: current,
                 cookie: cookies.join(',')};
-    var done = {done: true, at: Date.now(), device: device.tag, page: current};
+    var done = {done: true, reset: RESET_ID, at: Date.now(),
+                device: device.tag, page: current};
+    if (resetting) info.reset = RESET_ID;
     if (!device.hl) {
       saveState(done);
       return Object.assign(info, {result: 'unsupported'});
     }
-    if (cookies.length) {
+    if (cookies.length && !resetting) {
       saveState(done);
       return Object.assign(info, {result: 'user-choice'});
     }
