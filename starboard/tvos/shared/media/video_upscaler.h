@@ -45,6 +45,11 @@ class VideoUpscaler {
   // shown as it is.
   CVPixelBufferRef Upscale(CVPixelBufferRef source, CMTime presentation_time);
 
+  // Whether Upscale() would upscale frames like |source| (same size and
+  // format), so that a filter that runs before it can keep that format.
+  // Sets the scaler up for them, like Upscale().
+  bool WillUpscale(CVPixelBufferRef source);
+
  private:
   VideoUpscaler(const VideoUpscaler&) = delete;
   VideoUpscaler& operator=(const VideoUpscaler&) = delete;

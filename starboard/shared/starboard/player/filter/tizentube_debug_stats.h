@@ -58,6 +58,10 @@ class TizenTubeDebugStats {
   // "1280×720 → 2560×1440 (x2, 3,1 ms/image)" or why it does nothing.
   // Empty when the platform has no upscaler.
   static void ReportVideoUpscale(const std::string& status);
+  // What "Nettoyage de l'image" (compression artifact removal) does with
+  // the playing video, e.g. "moyen · 1920×1080 en 10 bits (1,2 ms/image)",
+  // or why it does nothing. Empty when the platform has no such filter.
+  static void ReportVideoCleanup(const std::string& status);
 
   // One buffer of PCM audio went through the audio effects: its peak level
   // before and after them (linear, 1.0 = 0 dBFS), how long the processing

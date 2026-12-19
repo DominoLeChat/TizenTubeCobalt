@@ -534,6 +534,30 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     return audio;
   }
 
+  // The video streams offered, best first (definition, then bitrate), one
+  // per definition and codec.
+  function videoCodecName(mime) {
+    var codec = codecOf(mime);
+    return /^(vp9|vp09)/.test(codec) ? 'vp9' : /^avc1/.test(codec) ? 'avc' :
+           /^av01/.test(codec) ? 'av1' : codec.split('.')[0];
+  }
+  function offeredVideo(list) {
+    var video = [];
+    var seen = {};
+    var sorted = list.filter(function(f) {
+      return f.mime.indexOf('video/') === 0;
+    }).sort(function(a, b) {
+      return (b.height - a.height) || (b.bitrate - a.bitrate);
+    });
+    for (var i = 0; i < sorted.length; i++) {
+      var key = sorted[i].height + videoCodecName(sorted[i].mime);
+      if (seen[key]) continue;
+      seen[key] = true;
+      video.push(sorted[i]);
+    }
+    return video;
+  }
+
   function codecOf(mime) {
     var m = /codecs="?([^";]+)/.exec(mime || '');
     return m ? m[1] : (mime || '?');
@@ -806,6 +830,41 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
       if (nv.outputMode) {
         lines.push(['  Sortie ' + nv.outputMode +
                     (nv.tunnel ? ' · mode tunnel' : '')]);
+      }
+      var offeredV = offeredVideo(formats);
+      if (offeredV.length > 1) {
+        var vitems = [];
+        for (var k = 0; k < offeredV.length && vitems.length < 5; k++) {
+          var o = offeredV[k];
+          var played = vformat && String(o.itag) === String(vformat.itag);
+          vitems.push((played ? '▶' : '') + o.itag + ' ' +
+                      videoCodecName(o.mime) + ' ' +
+                      (o.quality || o.height + 'p') + ' ' +
+                      shortRate(o.bitrate));
+        }
+        // A higher definition in a codec this device decodes (VP9, H.264)
+        // that isn't played.
+        var better = null;
+        for (var b = 0; b < offeredV.length && !better; b++) {
+          if (/^(vp9|avc)$/.test(videoCodecName(offeredV[b].mime)) &&
+              offeredV[b].height > video.videoHeight) {
+            better = offeredV[b];
+          }
+        }
+        lines.push(['  Proposés ' + vitems.join(' · '),
+                    better ? WARN : NORMAL]);
+        if (better) {
+          lines.push(['  YouTube ne joue pas la meilleure définition (itag ' +
+                      better.itag + ', ' + (better.quality ||
+                      better.height + 'p') + ')', WARN]);
+        }
+      }
+      if (nv.cleanup) {
+        // "Nettoyage de l'image" (Apple TV): level, size, cost, or why not.
+        lines.push(['  Nettoyage ' + nv.cleanup,
+                    /bits/.test(nv.cleanup) ? OK :
+                    /lent|erreur|impossible|insuffisante/.test(nv.cleanup) ?
+                        WARN : NORMAL]);
       }
       if (nv.upscale) {
         // "Upscale vidéo" (Apple TV): what it does, or why it doesn't.

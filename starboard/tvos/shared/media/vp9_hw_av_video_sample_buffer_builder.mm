@@ -394,13 +394,24 @@ void Vp9HwAVVideoSampleBufferBuilder::OnFrameDecoded(
 
   const CMTime presentation_time =
       CMTimeMake(input_buffer->timestamp() + media_time_offset_, 1000000);
-  // "Upscale vidéo": shows the upscaled copy instead when there is one.
+  // "Nettoyage de l'image" (compression artifacts), then "Upscale vidéo":
+  // each shows its copy instead of its input when it made one. The cleaned
+  // frame keeps the decoder's format when the upscaler will take it, and
+  // goes to 10 bits otherwise.
   if (!upscaler_) {
     upscaler_ = std::make_unique<VideoUpscaler>();
   }
+  if (!artifact_filter_) {
+    artifact_filter_ = std::make_unique<VideoArtifactFilter>();
+  }
+  const bool upscale = upscaler_->WillUpscale(image_buffer);
+  CVPixelBufferRef cleaned = artifact_filter_->Process(
+      image_buffer, presentation_time, /*allow_ten_bit=*/!upscale);
+  CVImageBufferRef upscaler_input = cleaned ? cleaned : image_buffer;
   CVPixelBufferRef upscaled =
-      upscaler_->Upscale(image_buffer, presentation_time);
-  CVImageBufferRef output_buffer = upscaled ? upscaled : image_buffer;
+      upscale ? upscaler_->Upscale(upscaler_input, presentation_time)
+              : nullptr;
+  CVImageBufferRef output_buffer = upscaled ? upscaled : upscaler_input;
 
   CMVideoFormatDescriptionRef format_description = nullptr;
   OSStatus result = CMVideoFormatDescriptionCreateForImageBuffer(
@@ -408,6 +419,9 @@ void Vp9HwAVVideoSampleBufferBuilder::OnFrameDecoded(
   if (result != noErr) {
     if (upscaled) {
       CVPixelBufferRelease(upscaled);
+    }
+    if (cleaned) {
+      CVPixelBufferRelease(cleaned);
     }
     ReportOSError("CMVideoFormatDescriptionCreateForImageBuffer", result);
     return;
@@ -422,9 +436,12 @@ void Vp9HwAVVideoSampleBufferBuilder::OnFrameDecoded(
       kCFAllocatorDefault, output_buffer, format_description, &timing_info,
       &cm_sample_buffer);
   CFRelease(format_description);
+  // |cm_sample_buffer| holds its own reference.
   if (upscaled) {
-    // |cm_sample_buffer| holds its own reference.
     CVPixelBufferRelease(upscaled);
+  }
+  if (cleaned) {
+    CVPixelBufferRelease(cleaned);
   }
   if (result != noErr) {
     ReportOSError("CMSampleBufferCreateReadyWithImageBuffer", result);

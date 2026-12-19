@@ -87,7 +87,10 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     ttcAudioSonic: 0,
     ttcAudioExciter: 0,
     // Home screen recommendations (tizentube_launcher_script.h).
-    ttcLauncherRecommendations: true
+    ttcLauncherRecommendations: true,
+    // "Nettoyage de l'image" (Apple TV): compression artifact removal,
+    // 0 off, 1 léger, 2 moyen, 3 fort.
+    ttcVideoCleanup: 2
   };
   for (var band = 0; band < EQ_HZ.length; band++) DEFAULTS[eqKey(band)] = 0;
   // Configurations older than this are reset once to the defaults above.
@@ -237,12 +240,44 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     ]);
   }
 
+  // "Nettoyage de l'image": only where the app sees the decoded frames
+  // (Apple TV), the same platforms as the video upscaler.
+  var VIDEO_CLEANUP = 'ttcVideoCleanup';
+  var CLEANUP_LEVELS = ['Désactivé', 'Léger', 'Moyen', 'Fort'];
+  function videoCleanupSupported() {
+    var bridge = window.h5vcc && window.h5vcc.tizentube;
+    try {
+      return !!bridge && typeof bridge.SetVideoCleanup === 'function' &&
+             typeof bridge.IsVideoUpscaleSupported === 'function' &&
+             bridge.IsVideoUpscaleSupported() === true;
+    } catch (e) {
+      return false;
+    }
+  }
+  function cleanupLevel(config) {
+    return Math.max(0, Math.min(3, Math.round(number(config,
+                                                     VIDEO_CLEANUP))));
+  }
+  var lastCleanup = null;
+  function applyVideoCleanup(config) {
+    var level = cleanupLevel(config);
+    if (level === lastCleanup || !videoCleanupSupported()) return;
+    try {
+      window.h5vcc.tizentube.SetVideoCleanup(level);
+      lastCleanup = level;
+      console.info('[TizenTube video] cleanup level ' + level);
+    } catch (e) {
+      console.warn('TizenTube video cleanup:', e);
+    }
+  }
+
   var lastRaw = null;
   var lastApplied = null;
   function applySettings() {
     var raw = window.localStorage[CONFIG_KEY];
     if (raw === lastRaw && lastApplied !== null) return;
     lastRaw = raw;
+    applyVideoCleanup(readConfig() || DEFAULTS);
     var values = engineValues(readConfig() || DEFAULTS);
     var signature = values.join(',');
     if (signature === lastApplied) return;
@@ -566,6 +601,46 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     };
   }
 
+  var CLEANUP_TITLE = 'Nettoyage de l\'image';
+  function cleanupMenu() {
+    var config = readConfig() || DEFAULTS;
+    var options = [];
+    var descriptions = [
+      'L\'image telle que YouTube l\'envoie',
+      'Discret : garde tout le grain et les détails fins',
+      'Recommandé : enlève les blocs, le fourmillement autour des ' +
+          'contours et les dégradés en escalier',
+      'Maximum : image plus lisse, quelques détails fins en moins'
+    ];
+    for (var i = 0; i < CLEANUP_LEVELS.length; i++) {
+      options.push({name: CLEANUP_LEVELS[i], subtitle: descriptions[i],
+                    key: VIDEO_CLEANUP, value: i});
+    }
+    return menuCommand({
+      menuId: 'ttc-video-cleanup',
+      menuHeader: CLEANUP_TITLE,
+      options: options
+    }, false, cleanupLevel(config));
+  }
+  function cleanupSummary() {
+    return CLEANUP_LEVELS[cleanupLevel(readConfig() || DEFAULTS)];
+  }
+  function cleanupSettingItem() {
+    return {
+      settingActionRenderer: {
+        title: {runs: [{text: CLEANUP_TITLE}]},
+        summary: {runs: [{text: 'Retire les artefacts de compression ' +
+                                 'vidéo : ' + cleanupSummary()}]},
+        actionLabel: {runs: [{text: CLEANUP_TITLE}]},
+        serviceEndpoint: cleanupMenu(),
+        itemId: 'tizentube_video_cleanup_open_action',
+        trackingParams: 'null',
+        thumbnail: {thumbnails: [
+          {url: 'https://www.gstatic.com/ytlr/img/parent_code.png'}]}
+      }
+    };
+  }
+
   function audioCategory() {
     var title = 'Amélioration du son';
     return {
@@ -586,6 +661,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
               {url: 'https://www.gstatic.com/ytlr/img/parent_code.png'}]}
           }
         }].concat(window.__ttcLauncher ? [launcherSettingItem()] : [])
+            .concat(videoCleanupSupported() ? [cleanupSettingItem()] : [])
       }
     };
   }
@@ -633,6 +709,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
         list.items[i].compactLinkRenderer.subtitle = {simpleText: subtitle};
         list.items[i].compactLinkRenderer.serviceEndpoint = {
           commandExecutorCommand: {commands: [audioMenu()]}};
+        addCleanupShortcut(list);
         return;
       }
     }
@@ -647,6 +724,38 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
       }
     };
     list.items.splice(Math.min(2, list.items.length), 0, item);
+    addCleanupShortcut(list);
+  }
+
+  // Same, for "Nettoyage de l'image", to compare while watching.
+  var CLEANUP_ITEM_ID = 'ttc-video-cleanup-player-item';
+  function addCleanupShortcut(list) {
+    if (!videoCleanupSupported()) return;
+    for (var i = 0; i < list.items.length; i++) {
+      if (list.items[i] && list.items[i].ttcAudioItem === CLEANUP_ITEM_ID) {
+        list.items[i].compactLinkRenderer.subtitle =
+            {simpleText: cleanupSummary()};
+        list.items[i].compactLinkRenderer.serviceEndpoint = {
+          commandExecutorCommand: {commands: [cleanupMenu()]}};
+        return;
+      }
+    }
+    var position = 0;
+    for (var j = 0; j < list.items.length; j++) {
+      if (list.items[j] && list.items[j].ttcAudioItem === PLAYER_ITEM_ID) {
+        position = j + 1;
+      }
+    }
+    list.items.splice(position || Math.min(3, list.items.length), 0, {
+      ttcAudioItem: CLEANUP_ITEM_ID,
+      compactLinkRenderer: {
+        title: {simpleText: CLEANUP_TITLE},
+        subtitle: {simpleText: cleanupSummary()},
+        icon: {iconType: 'SETTINGS'},
+        secondaryIcon: {iconType: 'CHEVRON_RIGHT'},
+        serviceEndpoint: {commandExecutorCommand: {commands: [cleanupMenu()]}}
+      }
+    });
   }
 
   // Menu labels show the current values, so menus are rebuilt every time

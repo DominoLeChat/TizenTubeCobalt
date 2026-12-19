@@ -333,16 +333,15 @@ VideoUpscaler::VideoUpscaler() : state_(new State) {
 
 VideoUpscaler::~VideoUpscaler() = default;
 
-CVPixelBufferRef VideoUpscaler::Upscale(CVPixelBufferRef source,
-                                        CMTime presentation_time) {
+bool VideoUpscaler::WillUpscale(CVPixelBufferRef source) {
   State& s = *state_;
   if (!IsVideoUpscaleEnabled()) {
     // The scaler stays ready in case the setting is switched back on.
     s.Report("désactivé (SetVideoUpscale)");
-    return nullptr;
+    return false;
   }
   if (!source) {
-    return nullptr;
+    return false;
   }
   const int width = static_cast<int>(CVPixelBufferGetWidth(source));
   const int height = static_cast<int>(CVPixelBufferGetHeight(source));
@@ -353,6 +352,15 @@ CVPixelBufferRef VideoUpscaler::Upscale(CVPixelBufferRef source,
   }
   if (!s.active) {
     s.Report(s.reason);
+    return false;
+  }
+  return true;
+}
+
+CVPixelBufferRef VideoUpscaler::Upscale(CVPixelBufferRef source,
+                                        CMTime presentation_time) {
+  State& s = *state_;
+  if (!WillUpscale(source)) {
     return nullptr;
   }
 

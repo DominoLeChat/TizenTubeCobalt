@@ -26,6 +26,7 @@
 #include "starboard/shared/starboard/media/media_util.h"
 #include "starboard/shared/starboard/player/job_thread.h"
 #import "starboard/tvos/shared/media/av_video_sample_buffer_builder.h"
+#import "starboard/tvos/shared/media/video_artifact_filter.h"
 #import "starboard/tvos/shared/media/video_upscaler.h"
 
 namespace starboard {
@@ -83,6 +84,8 @@ class Vp9HwAVVideoSampleBufferBuilder : public AVVideoSampleBufferBuilder {
   // (Reset()), so its model is loaded once per video. Only used on
   // |decoder_thread_|, and destroyed after it stopped.
   std::unique_ptr<VideoUpscaler> upscaler_;
+  // "Nettoyage de l'image", made with the first decoded frame too.
+  std::unique_ptr<VideoArtifactFilter> artifact_filter_;
   const size_t max_number_of_cached_frames_;
   const size_t preroll_frame_count_;
 };

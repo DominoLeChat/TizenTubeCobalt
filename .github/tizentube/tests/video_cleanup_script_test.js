@@ -1,0 +1,128 @@
+// Tests for the "Nettoyage de l'image" part of the settings script
+// (third_party/blink/renderer/core/dom/tizentube_audio_settings_script.h):
+// the level sent to h5vcc.tizentube.SetVideoCleanup, the settings entry and
+// the player shortcut, on Apple TV only.
+//
+//   node .github/tizentube/tests/video_cleanup_script_test.js
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const assert = require('assert');
+
+const header = fs.readFileSync(path.join(__dirname,
+    '../../../third_party/blink/renderer/core/dom/tizentube_audio_settings_script.h'), 'utf8');
+const js = header.split('R"JS(')[1].split(')JS"')[0];
+
+function run(storedConfig, appleTv) {
+  const intervals = [];
+  const cleanup = [];
+  const storage = {};
+  if (storedConfig) storage['ytaf-configuration'] = JSON.stringify(storedConfig);
+  const resolved = [];
+  const app = { instance: { resolveCommand(command) { resolved.push(command); return true; } } };
+  const window = {
+    localStorage: storage,
+    _yttv: { app },
+    h5vcc: { tizentube: {
+      SetAudioEnhancement() {},
+      SetVideoUpscale() {},
+      IsVideoUpscaleSupported() { return appleTv; },
+      SetVideoCleanup(level) { cleanup.push(level); },
+    } },
+  };
+  const context = {
+    window, JSON: { parse: JSON.parse, stringify: JSON.stringify },
+    console: { info() {}, warn(...a) { throw new Error(a.join(' ')); } },
+    setInterval(fn) { intervals.push(fn); }, setTimeout(fn) { fn(); },
+    Math, Number, String, Array, Object, isFinite,
+  };
+  vm.createContext(context);
+  vm.runInContext(js, context);
+  return { cleanup, storage, app, context,
+           tick() { intervals.forEach((fn) => fn()); } };
+}
+
+function settingsPage(page) {
+  const response = page.context.JSON.parse(JSON.stringify({
+    title: { runs: [{ text: 'Paramètres' }] },
+    items: [{ settingCategoryCollectionRenderer: { categoryId: 'x', items: [] } }],
+  }));
+  return response.items;
+}
+
+function playerPopup(page) {
+  page.tick();  // hooks resolveCommand
+  const list = { items: [{ a: 1 }, { b: 2 }, { c: 3 }] };
+  page.app.instance.resolveCommand({ openPopupAction: {
+    uniqueId: 'playback-settings',
+    popup: { overlaySectionRenderer: { overlay: { overlayTwoPanelRenderer: {
+      actionPanel: { overlayPanelRenderer: { content: {
+        overlayPanelItemListRenderer: list } } } } } } } } });
+  return list.items;
+}
+
+function title(item) {
+  return item.settingActionRenderer ?
+      item.settingActionRenderer.title.runs[0].text :
+      item.compactLinkRenderer && item.compactLinkRenderer.title.simpleText;
+}
+
+// Apple TV, fresh install: medium, sent at start; a change is sent once.
+{
+  const page = run(null, true);
+  assert.deepStrictEqual(page.cleanup, [2]);
+  const config = JSON.parse(page.storage['ytaf-configuration']);
+  assert.strictEqual(config.ttcVideoCleanup, 2);
+  config.ttcVideoCleanup = '3';  // the userscript may store strings
+  page.storage['ytaf-configuration'] = JSON.stringify(config);
+  page.tick();
+  page.tick();
+  assert.deepStrictEqual(page.cleanup, [2, 3]);
+  config.ttcVideoCleanup = 0;
+  page.storage['ytaf-configuration'] = JSON.stringify(config);
+  page.tick();
+  assert.deepStrictEqual(page.cleanup, [2, 3, 0]);
+}
+
+// An existing configuration keeps its other settings and gets the level.
+{
+  const page = run({ ttcAudioEnabled: true, ttcAudioDefaultsVersion: 4,
+                     ttcAudioBassDb: 6 }, true);
+  const config = JSON.parse(page.storage['ytaf-configuration']);
+  assert.strictEqual(config.ttcAudioBassDb, 6);
+  assert.strictEqual(config.ttcVideoCleanup, 2);
+}
+
+// Settings page and player popup: the entry, with its 4 levels.
+{
+  const page = run({ ttcAudioDefaultsVersion: 4, ttcVideoCleanup: 1 }, true);
+  const category = settingsPage(page)[0].settingCategoryCollectionRenderer;
+  const entry = category.items.find((i) => title(i) === "Nettoyage de l'image");
+  assert.ok(entry, 'settings entry');
+  assert.ok(/Léger/.test(entry.settingActionRenderer.summary.runs[0].text));
+  const menu = entry.settingActionRenderer.serviceEndpoint.customAction;
+  assert.strictEqual(menu.action, 'OPTIONS_SHOW');
+  assert.strictEqual(menu.parameters.selectedIndex, 1);
+  assert.strictEqual(JSON.stringify(menu.parameters.options.map((o) => o.value)), "[0,1,2,3]");
+  assert.ok(menu.parameters.options.every((o) => o.key === 'ttcVideoCleanup'));
+
+  const items = playerPopup(page);
+  const audio = items.findIndex((i) => title(i) === 'Amélioration du son');
+  const video = items.findIndex((i) => title(i) === "Nettoyage de l'image");
+  assert.ok(audio >= 0 && video === audio + 1, 'shortcut after the audio one');
+  // Shown again: refreshed, not duplicated.
+  const again = playerPopup(page);
+  assert.strictEqual(again.filter((i) => title(i) === "Nettoyage de l'image").length, 1);
+}
+
+// Android TV: nothing sent, no entry, no shortcut.
+{
+  const page = run(null, false);
+  assert.deepStrictEqual(page.cleanup, []);
+  const category = settingsPage(page)[0].settingCategoryCollectionRenderer;
+  assert.ok(!category.items.some((i) => title(i) === "Nettoyage de l'image"));
+  assert.ok(!playerPopup(page).some((i) => title(i) === "Nettoyage de l'image"));
+}
+
+console.log('video_cleanup_script_test: OK');
