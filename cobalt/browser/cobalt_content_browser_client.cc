@@ -104,6 +104,7 @@
 
 #include "base/apple/scoped_cftyperef.h"
 #include "base/strings/sys_string_conversions.h"
+#include "cobalt/browser/tvos/now_playing_tvos.h"
 #endif  // BUILDFLAG(IS_IOS_TVOS)
 
 #if !BUILDFLAG(IS_ANDROIDTV)
@@ -557,6 +558,11 @@ void CobaltContentBrowserClient::OnWebContentsCreated(
   }
   VLOG(1) << "NativeSplash: Observing main frame WebContents.";
   web_contents_observer_.reset(new CobaltWebContentsObserver(web_contents));
+#if BUILDFLAG(IS_IOS_TVOS)
+  // Drop the previous observer first: it unregisters its remote commands.
+  now_playing_.reset();
+  now_playing_ = NowPlayingTvos::Create(web_contents);
+#endif  // BUILDFLAG(IS_IOS_TVOS)
   // Initialize the lifecycle tracker for this WebContents to ensure we track
   // and register its frames (including the main frame) for lifecycle events
   // from the very start.

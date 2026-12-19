@@ -45,3 +45,29 @@ source_set("network_error_handler") {
 
   deps = [ "//content/public/browser" ]
 }
+
+# tvOS "Now Playing" (Control Center, Remote app, Home Assistant through
+# pyatv) fed from the page's media session.
+source_set("now_playing_tvos") {
+  visibility = [ "//cobalt/browser" ]
+  sources = [
+    "now_playing_tvos.h",
+    "now_playing_tvos.mm",
+  ]
+
+  deps = [
+    "//base",
+    "//content/public/browser",
+    "//mojo/public/cpp/bindings",
+    "//services/media_session/public/cpp",
+    "//services/media_session/public/mojom",
+    "//url",
+  ]
+
+  frameworks = [
+    "AVFoundation.framework",
+    "Foundation.framework",
+    "MediaPlayer.framework",
+    "UIKit.framework",
+  ]
+}
