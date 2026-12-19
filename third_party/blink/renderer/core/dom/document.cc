@@ -4086,11 +4086,14 @@ void Document::ImplicitClose() {
         ClassicScript::CreateUnspecifiedScript(
             String::FromUTF8(kTizenTubeDebugOverlayScript))
             ->RunScript(window);
-        // Recommendations for the system launcher (Top Shelf on Apple TV,
-        // home screen channel on Android TV), filtered for adult content.
+#if !BUILDFLAG(IS_IOS_TVOS)
+        // Recommendations for the home screen channel on Android TV, filtered
+        // for adult content. Not on Apple TV: the Top Shelf shows the app's
+        // static image (the recommendations carousel never displayed there).
         ClassicScript::CreateUnspecifiedScript(
             String::FromUTF8(kTizenTubeLauncherScript))
             ->RunScript(window);
+#endif  // !BUILDFLAG(IS_IOS_TVOS)
         // Interface in the language of the TV, like the official app.
         ClassicScript::CreateUnspecifiedScript(
             String::FromUTF8(kTizenTubeLanguageScript))

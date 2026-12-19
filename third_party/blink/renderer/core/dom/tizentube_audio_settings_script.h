@@ -529,8 +529,9 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   }
 
   // "Recommandations sur l'écran d'accueil": the switch read by
-  // tizentube_launcher_script.h. Off, the Apple TV Top Shelf shows the app's
-  // colored picture and the Android TV "TizenTube" channel is emptied.
+  // tizentube_launcher_script.h. Off, the Android TV "TizenTube" channel is
+  // emptied. Only shown where that script runs (not on Apple TV, whose Top
+  // Shelf always shows the app's static image).
   var LAUNCHER = 'ttcLauncherRecommendations';
   var LAUNCHER_TITLE = 'Recommandations sur l\'écran d\'accueil';
   function launcherMenu() {
@@ -540,8 +541,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
       options: [
         {
           name: 'Afficher les recommandations',
-          subtitle: 'Apple TV : Top Shelf. Android TV : chaîne TizenTube. ' +
-                    'Désactivé : image TizenTube colorée',
+          subtitle: 'Chaîne TizenTube sur l\'écran d\'accueil Android TV',
           value: LAUNCHER
         }
       ]
@@ -553,8 +553,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     return {
       settingActionRenderer: {
         title: {runs: [{text: LAUNCHER_TITLE}]},
-        summary: {runs: [{text: 'Top Shelf (Apple TV), chaîne TizenTube ' +
-                                 '(Android TV) : ' +
+        summary: {runs: [{text: 'Chaîne TizenTube (Android TV) : ' +
                                  (on ? 'Activées' : 'Désactivées')}]},
         actionLabel: {runs: [{text: LAUNCHER_TITLE}]},
         serviceEndpoint: launcherMenu(),
@@ -585,7 +584,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
             thumbnail: {thumbnails: [
               {url: 'https://www.gstatic.com/ytlr/img/parent_code.png'}]}
           }
-        }, launcherSettingItem()]
+        }].concat(window.__ttcLauncher ? [launcherSettingItem()] : [])
       }
     };
   }
