@@ -36,6 +36,10 @@ namespace blink {
 // settings. A language already picked by hand (a PREF cookie "hl=xx") is kept
 // as it is, and a device language YouTube does not offer changes nothing.
 //
+// It also makes the language picked in YouTube's settings stick (see
+// setPrefCookieHl() and hookCookieWrites()), and puts the language that was
+// set back if the page ever comes up in another one (keepLanguage()).
+//
 // From the remote inspector: window.__ttcAutoLanguage.state().
 inline constexpr char kTizenTubeLanguageScript[] = R"JS((function() {
   'use strict';
@@ -44,6 +48,7 @@ inline constexpr char kTizenTubeLanguageScript[] = R"JS((function() {
   if (!/(^|\.)youtube\.com$/.test(host)) return;
 
   var STATE_KEY = 'tizentube.autolanguage';
+  var RESTORE_GUARD_MS = 10 * 60 * 1000;
   var POLL_MS = 500;
   var MAX_WAIT_MS = 60 * 1000;
   var LOG = '[TizenTube language]';
@@ -107,32 +112,123 @@ inline constexpr char kTizenTubeLanguageScript[] = R"JS((function() {
     return {tag: tag, hl: toYoutubeHl(tag)};
   }
 
-  // hl values of the PREF cookies that hold nothing but "hl=xx": the format
-  // the settings menu (and this script) writes. PREF cookies set by YouTube's
-  // servers carry other fields too and are not a choice of the user.
-  function plainPrefHls() {
+  // Native document.cookie accessors (the hook below replaces the property).
+  var cookieDesc = null;
+  try {
+    if (typeof Document !== 'undefined' && Document.prototype) {
+      cookieDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
+    }
+  } catch (e) {}
+  function readCookies() {
+    return String((cookieDesc ? cookieDesc.get.call(document) : document.cookie) || '');
+  }
+  function writeCookie(v) {
+    if (cookieDesc) cookieDesc.set.call(document, v);
+    else document.cookie = v;
+  }
+
+  // Values of the PREF cookies, in the order the browser lists them.
+  function prefValues() {
     var found = [];
-    var cookies = String(document.cookie || '').split(';');
+    var cookies = readCookies().split(';');
     for (var i = 0; i < cookies.length; i++) {
       var c = cookies[i].replace(/^\s+/, '');
-      if (c.indexOf('PREF=') !== 0) continue;
-      var value = c.substring(5);
-      if (value.indexOf('hl=') !== 0 || value.indexOf('&') >= 0) continue;
+      if (c.indexOf('PREF=') === 0) found.push(c.substring(5));
+    }
+    return found;
+  }
+
+  // hl values of the PREF cookies that hold nothing but "hl=xx": the format
+  // the settings menu (before this script) wrote. PREF cookies set by
+  // YouTube's servers carry other fields too and are not a choice of the user.
+  function plainPrefHls() {
+    var found = [];
+    prefValues().forEach(function(value) {
+      if (value.indexOf('hl=') !== 0 || value.indexOf('&') >= 0) return;
       var hl = value.substring(3);
       try {
         hl = decodeURIComponent(hl);
       } catch (e) {}
       if (hl) found.push(hl);
-    }
+    });
     return found;
   }
 
+  function parsePref(value, into) {
+    String(value || '').split('&').forEach(function(field) {
+      if (!field) return;
+      var eq = field.indexOf('=');
+      var key = eq < 0 ? field : field.substring(0, eq);
+      if (!(key in into.map)) into.keys.push(key);
+      into.map[key] = eq < 0 ? '' : field.substring(eq + 1);
+    });
+    return into;
+  }
+
+  // Writes the interface language so that it survives a reload and a restart.
+  //
+  // youtube.com can hold two PREF cookies: one set by its servers for the
+  // whole domain (".youtube.com", fields like "f6=...&tz=...") and the
+  // "PREF=hl=xx" that the settings menu wrote for www.youtube.com only. The
+  // browser sends the older one first and YouTube reads only that one, so
+  // the language picked in the settings was ignored whenever the server
+  // cookie existed: after the reload the interface came back in the language
+  // of Accept-Language (always English on Apple TV before v2.4). So hl goes
+  // into both cookies, keeping the server's other fields.
   function setPrefCookieHl(hl) {
-    // Same cookie as the I18N_LANGUAGE setting of the TizenTube userscript,
-    // so that both keep overwriting a single cookie.
+    var merged = {keys: [], map: {}};
+    prefValues().forEach(function(v) { parsePref(v, merged); });
+    if (!('hl' in merged.map)) merged.keys.push('hl');
+    merged.map.hl = hl;
+    var value = merged.keys.map(function(k) {
+      return merged.map[k] === '' ? k : k + '=' + merged.map[k];
+    }).join('&');
     var expires = new Date(Date.now());
     expires.setFullYear(expires.getFullYear() + 10);
-    document.cookie = 'PREF=hl=' + hl + '; expires=' + expires.toUTCString() + ';';
+    var tail = '; expires=' + expires.toUTCString() + '; path=/';
+    writeCookie('PREF=' + value + tail + '; domain=.youtube.com');
+    writeCookie('PREF=' + value + tail);
+    return value;
+  }
+
+  // The settings menu (I18N_LANGUAGE in the TizenTube userscript) writes
+  // "PREF=hl=xx" through document.cookie: route that through
+  // setPrefCookieHl() and remember it as the user's choice.
+  function hookCookieWrites() {
+    if (!cookieDesc || !cookieDesc.set) return;
+    try {
+      Object.defineProperty(document, 'cookie', {
+        configurable: true,
+        enumerable: true,
+        get: function() { return cookieDesc.get.call(document); },
+        set: function(v) {
+          var m = /^\s*PREF=([^;]*)/.exec(String(v));
+          var fields = m ? parsePref(m[1], {keys: [], map: {}}) : null;
+          // Only the settings menu's own format; YouTube's writes (several
+          // fields) go through untouched.
+          if (!fields || !fields.map.hl || fields.keys.length !== 1) {
+            cookieDesc.set.call(document, v);
+            return;
+          }
+          var hl = fields.map.hl;
+          try {
+            hl = decodeURIComponent(hl);
+          } catch (e) {}
+          setPrefCookieHl(hl);
+          var state = loadState();
+          state.done = true;
+          state.user = hl;
+          state.userAt = Date.now();
+          saveState(state);
+          // The settings menu reloads the page itself.
+          pickedOnThisPage = true;
+          last = {result: 'user-choice', hl: hl};
+          console.log(LOG, 'language picked in the settings: "' + hl + '"');
+        },
+      });
+    } catch (e) {
+      console.warn(LOG, 'cannot watch cookie writes', e);
+    }
   }
 
   function loadState() {
@@ -166,10 +262,52 @@ inline constexpr char kTizenTubeLanguageScript[] = R"JS((function() {
   }
 
   var last = {result: 'pending'};
+  var pickedOnThisPage = false;
+
+  // After the first launch: keep the language that was set (by the user, or
+  // at the first launch), never pick a new one. If the page came up in
+  // another language anyway (cookie lost because the app was closed before
+  // the cookie store was written, or not read), write it again and reload,
+  // at most once per 10 minutes.
+  function keepLanguage(state) {
+    var current = pageHl();
+    var plain = plainPrefHls();
+    var target = state.user || state.hl || '';
+    // A "PREF=hl=xx" written by an older version's settings menu.
+    for (var i = 0; i < plain.length; i++) {
+      if (plain[i] !== target) {
+        target = plain[i];
+        state.user = target;
+        saveState(state);
+        break;
+      }
+    }
+    var info = {result: 'done-before', page: current, kept: target,
+                stored: state};
+    if (!target || current.toLowerCase() === target.toLowerCase()) return info;
+    setPrefCookieHl(target);
+    var now = Date.now();
+    if (state.restoreHl === target && state.restoreAt &&
+        now - state.restoreAt >= 0 && now - state.restoreAt < RESTORE_GUARD_MS) {
+      info.result = 'restore-failed';
+      return info;
+    }
+    if (videoPlaying()) {
+      info.result = 'restore-next-launch';
+      return info;
+    }
+    state.restoreHl = target;
+    state.restoreAt = now;
+    saveState(state);
+    console.log(LOG, 'page in "' + current + '", restoring "' + target + '"');
+    window.location.reload();
+    info.result = 'restore';
+    return info;
+  }
 
   function decide() {
     var state = loadState();
-    if (state.done) return {result: 'done-before', stored: state};
+    if (state.done) return keepLanguage(state);
     var device = deviceLanguage();
     var current = pageHl();
     var cookies = plainPrefHls();
@@ -202,6 +340,7 @@ inline constexpr char kTizenTubeLanguageScript[] = R"JS((function() {
 
   var waited = 0;
   function poll() {
+    if (pickedOnThisPage) return;
     if (pageHl()) {
       try {
         last = decide();
@@ -217,6 +356,8 @@ inline constexpr char kTizenTubeLanguageScript[] = R"JS((function() {
     }
     setTimeout(poll, POLL_MS);
   }
+
+  hookCookieWrites();
 
   window.__ttcAutoLanguage = {
     state: function() {
