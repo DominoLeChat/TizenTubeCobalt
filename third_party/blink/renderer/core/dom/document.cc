@@ -187,6 +187,7 @@
 #include "third_party/blink/renderer/core/dom/tizentube_debug_overlay_script.h"
 #include "third_party/blink/renderer/core/dom/tizentube_language_script.h"
 #include "third_party/blink/renderer/core/dom/tizentube_launcher_script.h"
+#include "third_party/blink/renderer/core/dom/tizentube_now_playing_script.h"
 #include "third_party/blink/renderer/core/dom/tizentube_quality_badge_script.h"
 #include "third_party/blink/renderer/core/dom/tizentube_update_notice_script.h"
 #include "third_party/blink/renderer/core/dom/transform_source.h"
@@ -4097,6 +4098,11 @@ void Document::ImplicitClose() {
         // Interface in the language of the TV, like the official app.
         ClassicScript::CreateUnspecifiedScript(
             String::FromUTF8(kTizenTubeLanguageScript))
+            ->RunScript(window);
+        // What is playing (title, channel, picture) for the system's "Now
+        // Playing" and home automation, like the official app.
+        ClassicScript::CreateUnspecifiedScript(
+            String::FromUTF8(kTizenTubeNowPlayingScript))
             ->RunScript(window);
         // "4K" / "HDR" badges on video thumbnails.
         ClassicScript::CreateUnspecifiedScript(

@@ -304,8 +304,10 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
       return;
     }
 
+    boolean justActivated = false;
     if (mIsControllable && mMediaSession == null) {
       activateMediaSession();
+      justActivated = true;
     }
 
     PlaybackStateCompat.Builder playbackStateBuilder =
@@ -330,6 +332,13 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
 
     PlaybackStateCompat playbackState = playbackStateBuilder.build();
     mMediaSession.setPlaybackState(playbackState);
+
+    if (justActivated) {
+      // TizenTube: the title, channel and picture usually arrive before the
+      // session is activated (updateMetadata() skips them then), so a new
+      // session showed no "now playing" information until the next video.
+      updateMetadata();
+    }
 
     Log.i(
         TAG,
@@ -365,9 +374,14 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
     metadataBuilder
         .putString(MediaMetadataCompat.METADATA_KEY_TITLE, mMetadata.getTitle())
         .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, mMetadata.getArtist())
-        .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, mMetadata.getAlbum());
+        .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, mMetadata.getAlbum())
+        // TizenTube: also the "display" keys and the album art, which some
+        // readers of the session (launchers, home automation) use instead.
+        .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, mMetadata.getTitle())
+        .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, mMetadata.getArtist());
     if (mArtworkImage != null) {
       metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, mArtworkImage);
+      metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, mArtworkImage);
     }
     if (mPosition != null) {
       metadataBuilder.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, mPosition.getDuration());

@@ -54,6 +54,9 @@ namespace cobalt {
 class GlobalFeatures;
 class CobaltMetricsServicesManagerClient;
 class CobaltWebContentsObserver;
+#if BUILDFLAG(IS_IOS_TVOS)
+class NowPlayingTvos;
+#endif  // BUILDFLAG(IS_IOS_TVOS)
 
 void ParseAndApplyH5vccSettingsForTesting(std::string_view settings_value,
                                           GlobalFeatures* global_features);
@@ -181,6 +184,10 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   bool is_visible_;
 
   std::unique_ptr<CobaltWebContentsObserver> web_contents_observer_;
+#if BUILDFLAG(IS_IOS_TVOS)
+  // Publishes the playing video to tvOS "Now Playing" (Home Assistant...).
+  std::unique_ptr<NowPlayingTvos> now_playing_;
+#endif  // BUILDFLAG(IS_IOS_TVOS)
 
   uint64_t cached_sb_window_ = 0;
   std::vector<
