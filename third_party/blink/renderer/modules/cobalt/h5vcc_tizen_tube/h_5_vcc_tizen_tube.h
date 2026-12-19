@@ -72,6 +72,7 @@ class MODULES_EXPORT H5vccTizenTube final
   void SetLauncherRecommendations(const WTF::String& json);
   void SetVideoUpscale(bool enabled);
   bool IsVideoUpscaleSupported();
+  void SetVideoCleanup(int32_t level);
 
   bool EnsureReceiverIsBound();
 

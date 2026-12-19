@@ -234,6 +234,13 @@ bool H5vccTizenTube::IsVideoUpscaleSupported() {
 #endif
 }
 
+void H5vccTizenTube::SetVideoCleanup(int32_t level) {
+  if (level != starboard::GetVideoCleanupLevel()) {
+    LOG(INFO) << "[TizenTube] video cleanup level " << level;
+  }
+  starboard::SetVideoCleanupLevel(level);
+}
+
 void H5vccTizenTube::Trace(Visitor* visitor) const {
   visitor->Trace(service_);
   ScriptWrappable::Trace(visitor);

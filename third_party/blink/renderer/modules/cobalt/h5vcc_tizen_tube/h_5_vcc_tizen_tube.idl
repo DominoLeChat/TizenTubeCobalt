@@ -49,4 +49,8 @@ interface H5vccTizenTube {
   // screen; NVIDIA SHIELD has its own AI upscaling for that).
   void SetVideoUpscale(boolean enabled);
   boolean IsVideoUpscaleSupported();
+  // "Nettoyage de l'image": strength of the compression artifact removal,
+  // 0 (off), 1 (léger), 2 (moyen, default) or 3 (fort). Apple TV only: same
+  // platforms as IsVideoUpscaleSupported().
+  void SetVideoCleanup(long level);
 };

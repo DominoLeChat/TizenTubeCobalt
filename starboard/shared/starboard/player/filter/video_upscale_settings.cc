@@ -24,6 +24,7 @@ namespace {
 // still be turned off from the page with h5vcc.tizentube.SetVideoUpscale(),
 // e.g. from the console when comparing.
 std::atomic<bool> g_enabled{true};
+std::atomic<int> g_cleanup_level{2};
 
 // Tolerance above the screen height, so that e.g. 1080p x2 still counts for
 // a 2160p screen with a few pixels less.
@@ -37,6 +38,15 @@ void SetVideoUpscaleEnabled(bool enabled) {
 
 bool IsVideoUpscaleEnabled() {
   return g_enabled.load(std::memory_order_relaxed);
+}
+
+void SetVideoCleanupLevel(int level) {
+  g_cleanup_level.store(level < 0 ? 0 : level > 3 ? 3 : level,
+                        std::memory_order_relaxed);
+}
+
+int GetVideoCleanupLevel() {
+  return g_cleanup_level.load(std::memory_order_relaxed);
 }
 
 float ChooseVideoUpscaleFactor(int source_height,

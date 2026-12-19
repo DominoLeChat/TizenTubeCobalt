@@ -28,6 +28,19 @@ TEST(VideoUpscaleSettingsTest, IsOnByDefaultAndToggles) {
   EXPECT_TRUE(IsVideoUpscaleEnabled());
 }
 
+TEST(VideoUpscaleSettingsTest, CleanupIsMediumByDefaultAndClamped) {
+  EXPECT_EQ(GetVideoCleanupLevel(), 2);
+  SetVideoCleanupLevel(0);
+  EXPECT_EQ(GetVideoCleanupLevel(), 0);
+  SetVideoCleanupLevel(3);
+  EXPECT_EQ(GetVideoCleanupLevel(), 3);
+  SetVideoCleanupLevel(7);
+  EXPECT_EQ(GetVideoCleanupLevel(), 3);
+  SetVideoCleanupLevel(-1);
+  EXPECT_EQ(GetVideoCleanupLevel(), 0);
+  SetVideoCleanupLevel(2);
+}
+
 TEST(VideoUpscaleSettingsTest, ReachesTheScreenWithoutOvershooting) {
   const std::vector<float> two = {2.f};
   const std::vector<float> many = {1.5f, 2.f, 3.f, 4.f};

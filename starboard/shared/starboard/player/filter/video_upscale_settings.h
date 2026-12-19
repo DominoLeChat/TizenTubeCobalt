@@ -38,6 +38,15 @@ namespace starboard {
 void SetVideoUpscaleEnabled(bool enabled);
 bool IsVideoUpscaleEnabled();
 
+// "Nettoyage de l'image": strength of the compression artifact removal
+// applied to decoded frames, 0 (off), 1 (léger), 2 (moyen, the default) or
+// 3 (fort); other values are clamped. In the TizenTube settings menu
+// (h5vcc.tizentube.SetVideoCleanup()), read for every decoded frame.
+// tvOS only (starboard/tvos/shared/media/video_artifact_filter.h); on
+// Android TV the frames never reach the app (see above).
+void SetVideoCleanupLevel(int level);
+int GetVideoCleanupLevel();
+
 // The scale factor to use for a |source_height| pixel high video on a
 // |screen_height| pixel high screen, among the |supported| factors: the
 // largest one that does not go (much) past the screen, as anything above

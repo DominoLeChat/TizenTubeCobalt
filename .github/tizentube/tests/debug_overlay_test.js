@@ -214,4 +214,47 @@ test('fetch() requests are seen too', async () => {
   assert.match(text(overlay.collect()), /Flux itag 140 aac .*\[requêtes\]/);
 });
 
+test('video offer: a higher definition not played is a warning', () => {
+  const formats = audioFormats().concat([
+    {itag: 271, mimeType: 'video/webm; codecs="vp9"', bitrate: 9000000,
+     width: 2560, height: 1440, fps: 30, qualityLabel: '1440p'},
+    {itag: 137, mimeType: 'video/mp4; codecs="avc1.640028"', bitrate: 4000000,
+     width: 1920, height: 1080, fps: 30, qualityLabel: '1080p'},
+    {itag: 399, mimeType: 'video/mp4; codecs="av01.0.08M.08"',
+     bitrate: 2000000, width: 1920, height: 1080, fps: 30,
+     qualityLabel: '1080p'},
+  ]);
+  const {lines} = run({formats});
+  const offered = lines.find((l) => /^ {2}Proposés 271/.test(l[0]));
+  assert.ok(offered, text(lines));
+  assert.match(offered[0], /271 vp9 1440p 9000k · 137 avc 1080p 4000k/);
+  assert.strictEqual(offered[1], WARN);
+  assert.match(text(lines),
+               /YouTube ne joue pas la meilleure définition \(itag 271, 1440p\)/);
+});
+
+test('video offer: nothing better, no warning', () => {
+  const formats = audioFormats().concat([
+    {itag: 247, mimeType: 'video/webm; codecs="vp9"', bitrate: 1500000,
+     width: 1280, height: 720, fps: 30, qualityLabel: '720p'},
+  ]);
+  const {lines} = run({formats});
+  const offered = lines.find((l) => /^ {2}Proposés 248/.test(l[0]));
+  assert.ok(offered, text(lines));
+  assert.notStrictEqual(offered[1], WARN);
+  assert.doesNotMatch(text(lines), /meilleure définition/);
+});
+
+test('the picture cleanup status is shown', () => {
+  const {lines} = run({native: {video: {
+    cleanup: 'moyen · 1920×1080 en 10 bits (1,2 ms/image)'}}});
+  const line = lineWith(lines, 'Nettoyage');
+  assert.strictEqual(line[0],
+                     '  Nettoyage moyen · 1920×1080 en 10 bits (1,2 ms/image)');
+  const slow = lineWith(run({native: {video: {
+    cleanup: 'arrêté, trop lent (30,0 ms/image pour 33,3 ms entre images)'}}})
+                            .lines, 'Nettoyage');
+  assert.strictEqual(slow[1], WARN);
+});
+
 console.log(passed + ' tests passed');

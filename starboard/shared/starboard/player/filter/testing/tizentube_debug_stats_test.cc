@@ -93,6 +93,12 @@ TEST(TizenTubeDebugStatsTest, ReportsMediaStateAndResetsLevels) {
   EXPECT_TRUE(Contains(TizenTubeDebugStats::ToJson(""),
                        "\"upscale\":\"1280×720 → 2560×1440 (x2)\""));
   TizenTubeDebugStats::ReportVideoUpscale("");
+
+  EXPECT_FALSE(Contains(TizenTubeDebugStats::ToJson(""), "cleanup"));
+  TizenTubeDebugStats::ReportVideoCleanup("moyen · 1920×1080 en 10 bits");
+  EXPECT_TRUE(Contains(TizenTubeDebugStats::ToJson(""),
+                       "\"cleanup\":\"moyen · 1920×1080 en 10 bits\""));
+  TizenTubeDebugStats::ReportVideoCleanup("");
   TizenTubeDebugStats::SetEnabled(false);
 }
 
