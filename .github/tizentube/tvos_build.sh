@@ -101,10 +101,6 @@ if (( rc == 0 )); then
   app="$(find "${OUT}" -maxdepth 1 -name '*.app' -type d | head -1)"
   [[ -n "${app}" ]] || { echo "::error::No .app in ${OUT}"; ls "${OUT}"; exit 1; }
   echo "Built ${app}"
-  # Top Shelf extension (launcher recommendations). Optional: the app works
-  # without it, so a failure here only costs the carousel.
-  bash "${SRC}/.github/tizentube/tvos/topshelf/build_topshelf.sh" "${app}" \
-    || echo "::warning::Top Shelf extension not built; the app ships without it"
   (cd "$(dirname "${app}")" && ditto -c -k --keepParent "$(basename "${app}")" \
     "${DIST}/TizenTube-tvOS-unsigned.zip")
   # Unsigned .ipa for sideloading tools (ATVLoadly, Sideloadly...), which

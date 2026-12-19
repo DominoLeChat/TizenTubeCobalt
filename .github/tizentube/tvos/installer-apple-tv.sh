@@ -155,12 +155,10 @@ cat > replace.sh <<'SH'
 set -euo pipefail
 APP="$TARGET_BUILD_DIR/$WRAPPER_NAME"
 SRC="$PROJECT_DIR/cobalt.app"
-# PlugIns : l'extension Top Shelf, compilée et signée par Xcode (cible TopShelf).
+# Sans PlugIns : plus d'extension Top Shelf, l'Apple TV montre l'image fixe
+# de l'app (les triangles colorés). Retire aussi celle d'une ancienne version.
 rsync -a --delete --exclude embedded.mobileprovision --exclude _CodeSignature --exclude PlugIns "$SRC/" "$APP/"
-# Installation sans l'extension : retire celle d'un essai précédent.
-if [ "$(cat "$PROJECT_DIR/topshelf.flag" 2>/dev/null || echo 0)" = "0" ]; then
-  rm -rf "$APP/PlugIns"
-fi
+rm -rf "$APP/PlugIns"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $PRODUCT_BUNDLE_IDENTIFIER" "$APP/Info.plist"
 # Code imbriqué (frameworks, bibliothèques) : signé ici, l'app elle-même est
 # signée ensuite par Xcode.
@@ -170,96 +168,21 @@ find "$APP" -mindepth 1 \( -name '*.framework' -o -name '*.dylib' \) -prune -pri
   done
 SH
 chmod +x replace.sh
-# Extension Top Shelf (carrousel de recommandations au-dessus de l'icône) :
-# compilée par GitHub dans cobalt.app/PlugIns. Xcode signe une extension vide
-# du même nom, puis une étape y copie la vraie avant la signature. L'app et
-# l'extension partagent un « App Group » (dossier commun) : group.<identifiant>.
-# TT_SANS_TOPSHELF=1 pour installer sans.
-TOPSHELF_SRC="cobalt.app/PlugIns/TizenTubeTopShelf.appex"
-TOPSHELF=0
-if [ -d "$TOPSHELF_SRC" ] && [ "${TT_SANS_TOPSHELF:-0}" != "1" ]; then
-  TOPSHELF=2
-fi
-mkdir -p TopShelfStub
-cat > TopShelfStub/ContentProvider.swift <<'SWIFT'
-// Remplacé par l'extension Top Shelf de TizenTube avant la signature.
-import TVServices
-class ContentProvider: TVTopShelfContentProvider {}
-SWIFT
-if [ "$TOPSHELF" != "0" ]; then
-  plutil -convert xml1 -o TopShelf-Info.plist "$TOPSHELF_SRC/Info.plist"
-fi
-cat > replace_topshelf.sh <<'SH'
-#!/bin/bash
-set -euo pipefail
-EXT="$TARGET_BUILD_DIR/$WRAPPER_NAME"
-SRC="$PROJECT_DIR/cobalt.app/PlugIns/TizenTubeTopShelf.appex"
-rsync -a --exclude embedded.mobileprovision --exclude _CodeSignature "$SRC/" "$EXT/"
-[ "$EXECUTABLE_NAME" = TizenTubeTopShelf ] || mv "$EXT/TizenTubeTopShelf" "$EXT/$EXECUTABLE_NAME"
-/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $PRODUCT_BUNDLE_IDENTIFIER" "$EXT/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleExecutable $EXECUTABLE_NAME" "$EXT/Info.plist"
-SH
-chmod +x replace_topshelf.sh
-
 # Autorisations (entitlements) de l'app.
 # Le moteur (Blink, V8) réserve de grandes plages d'adresses mémoire virtuelles.
 # Ces autorisations exigent un compte développeur payant : TT_AVEC_EVA=1 pour les demander.
 write_project_yml() {
-  local with_topshelf="$1" ent_props="" ent_yml="" deps_yml="" ext_yml="" caps_yml=""
+  local ent_props="" ent_yml=""
   if [ "${TT_AVEC_EVA:-0}" = "1" ]; then
     ent_props="        com.apple.developer.kernel.extended-virtual-addressing: true
         com.apple.developer.kernel.increased-memory-limit: true
 "
   fi
-  # with_topshelf : 2 = extension + dossier partagé (recommandations),
-  # 0 = sans extension (image fixe colorée).
-  local ext_ent_yml=""
-  if [ "$with_topshelf" = "2" ]; then
-    ent_props="$ent_props        com.apple.security.application-groups: [group.$BUNDLE_ID]
-"
-    caps_yml="    attributes:
-      SystemCapabilities:
-        com.apple.ApplicationGroups.iOS:
-          enabled: 1"
-    ext_ent_yml="    entitlements:
-      path: TopShelf.entitlements
-      properties:
-        com.apple.security.application-groups: [group.$BUNDLE_ID]
-$caps_yml"
-  fi
-  if [ "$with_topshelf" != "0" ]; then
-    deps_yml="    dependencies:
-      - target: TopShelf
-        embed: true"
-    ext_yml="  TopShelf:
-    type: tv-app-extension
-    platform: tvOS
-    deploymentTarget: \"17.0\"
-    sources: [TopShelfStub]
-$ext_ent_yml
-    postBuildScripts:
-      - name: Remplacer par l'extension Top Shelf de TizenTube
-        path: replace_topshelf.sh
-        basedOnDependencyAnalysis: false
-    settings:
-      base:
-        PRODUCT_NAME: TizenTubeTopShelf
-        PRODUCT_BUNDLE_IDENTIFIER: $BUNDLE_ID.topshelf
-        DEVELOPMENT_TEAM: $TEAM
-        CODE_SIGN_STYLE: Automatic
-        INFOPLIST_FILE: TopShelf-Info.plist
-        GENERATE_INFOPLIST_FILE: NO
-        ENABLE_USER_SCRIPT_SANDBOXING: NO
-        ENABLE_DEBUG_DYLIB: NO
-        ENABLE_PREVIEWS: NO
-        SWIFT_VERSION: \"5.0\"
-        APPLICATION_EXTENSION_API_ONLY: YES"
-  fi
   if [ -n "$ent_props" ]; then
     ent_yml="    entitlements:
       path: TizenTube.entitlements
       properties:
-$ent_props$caps_yml"
+$ent_props"
   fi
   cat > project.yml <<YML
 name: TizenTubeTV
@@ -273,7 +196,6 @@ targets:
 $SCHEME_YML
     sources: [Sources]
 $ent_yml
-$deps_yml
     postBuildScripts:
       - name: Remplacer par TizenTube
         path: replace.sh
@@ -291,9 +213,7 @@ $deps_yml
         ENABLE_PREVIEWS: NO
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
-$ext_yml
 YML
-  echo "$with_topshelf" > topshelf.flag
   rm -rf TizenTubeTV.xcodeproj
   tools/xcodegen/bin/xcodegen generate --quiet
 }
@@ -315,10 +235,7 @@ if [ ! -x tools/xcodegen/bin/xcodegen ]; then
   curl -fsSL -o tools/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
   (cd tools && unzip -q -o xcodegen.zip)
 fi
-write_project_yml "$TOPSHELF"
-if [ "$TOPSHELF" != "0" ]; then
-  echo "Avec l'extension Top Shelf (recommandations sur l'écran d'accueil, image colorée sinon)."
-fi
+write_project_yml
 
 # 5. Apple TV ---------------------------------------------------------------
 etape "5/6 Recherche de l'Apple TV"
@@ -358,22 +275,6 @@ DEST_ID="$(xcodebuild -project TizenTubeTV.xcodeproj -scheme TizenTube -showdest
   | grep 'platform:tvOS,' | grep -v -i 'simulator\|placeholder\|Any tvOS' \
   | grep -Eo 'id:[^,}]+' | head -1 | cut -d: -f2 | tr -d ' ' || true)"
 [ -z "$DEST_ID" ] && DEST_ID="$UDID"
-# Signature d'essai : si le compte refuse l'extension ou son dossier partagé
-# (App Group), on installe sans elle plutôt que d'échouer ; l'Apple TV montre
-# alors l'image colorée fixe au-dessus de l'icône.
-try_build() {
-  xcodebuild -project TizenTubeTV.xcodeproj -scheme TizenTube \
-    -destination "id=$DEST_ID" -allowProvisioningUpdates build >topshelf-build.log 2>&1
-}
-if [ "$TOPSHELF" = "2" ]; then
-  echo "Vérification de la signature de l'extension Top Shelf (1 à 3 minutes)..."
-  if ! try_build; then
-    grep -E 'error:' topshelf-build.log | head -5 || true
-    printf '\033[1;33m%s\033[0m\n' "Xcode n'a pas pu signer l'extension Top Shelf : installation sans elle (image colorée fixe, sans recommandations)."
-    TOPSHELF=0
-    write_project_yml 0
-  fi
-fi
 RESULT="$(osascript - "$DIR/TizenTubeTV.xcodeproj" "$DEST_ID" "$TV_NAME" 2>&1 <<'APPLESCRIPT'
 on run argv
   set projPath to item 1 of argv

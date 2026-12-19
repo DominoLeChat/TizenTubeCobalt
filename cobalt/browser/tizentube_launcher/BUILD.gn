@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Unused since the Top Shelf extension was removed (Apple TV shows the static
+# Top Shelf image; tizentube_launcher_script.h only runs on Android TV).
 # Hands the launcher recommendations to the Apple TV Top Shelf extension
 # (.github/tizentube/tvos/topshelf/). Android TV goes through
 # StarboardBridge.setLauncherRecommendations() instead.

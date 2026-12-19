@@ -38,7 +38,7 @@ On both platforms:
 | Devices | Android TV 7 or later, 32 or 64-bit (one APK for all) | Apple TV 4K, tvOS 26.2 or later |
 | Video | Hardware VP9 and AV1 when the device has them, HDR, frame rate switching (also on "seamless only" TVs) | Hardware VP9 up to 4K60 HDR10 |
 | Sound enhancement | All audio | Opus and AAC (stereo) |
-| Home screen | "TizenTube" channel | Top Shelf |
+| Home screen | "TizenTube" channel (recommendations) | TizenTube image in the Top Shelf |
 | Updates | Downloaded in the background, installed in one click | A notice tells you; you install it yourself (sideloading) |
 
 ## ⬇️ Download

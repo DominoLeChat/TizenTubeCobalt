@@ -115,10 +115,6 @@ APP="$(find "$SRC/$OUT_REL" -maxdepth 1 -name '*.app' -type d | head -1)"
 mkdir -p "$HERE/tizentube-tvos"
 rm -rf "$HERE/tizentube-tvos/cobalt.app"
 ditto "$APP" "$HERE/tizentube-tvos/cobalt.app"
-# Extension Top Shelf (carrousel de recommandations sur l'écran d'accueil).
-echo "Extension Top Shelf..."
-bash "$SRC/.github/tizentube/tvos/topshelf/build_topshelf.sh" "$HERE/tizentube-tvos/cobalt.app" \
-  || echo "(extension Top Shelf non compilée : l'app marchera sans le carrousel)"
 # IPA non signé pour ATVLoadly / Sideloadly (qui le signent avec ton compte).
 IPA_TMP="$(mktemp -d)"
 mkdir -p "$IPA_TMP/Payload"
