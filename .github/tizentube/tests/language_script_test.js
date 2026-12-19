@@ -103,7 +103,8 @@ test('maps device tags to YouTube hl codes', () => {
   }
 });
 
-const DONE = (extra) => JSON.stringify(Object.assign({done: true}, extra || {}));
+const DONE = (extra) => JSON.stringify(Object.assign({done: true, reset: 'v2.5'}, extra || {}));
+const DONE_OLD = (extra) => JSON.stringify(Object.assign({done: true}, extra || {}));
 
 test('first launch, English page on a French TV: cookie written and one reload', () => {
   const r = run({lang: 'fr-FR', hl: 'en'});
@@ -226,6 +227,29 @@ test('unsupported device language changes nothing', () => {
   const r = run({lang: 'tlh', hl: 'en'});
   assert.strictEqual(r.reloads, 0);
   assert.strictEqual(r.state.result, 'unsupported');
+});
+
+test('update to 2.5: device language set once, over an older pick', () => {
+  const r = run({lang: 'fr-FR', hl: 'en', cookie: ['PREF=hl=en', 'PREF=f6=4&tz=Europe.Paris&hl=en; domain=.youtube.com'],
+                 storage: {'tizentube.autolanguage': DONE_OLD({user: 'en'})}});
+  assert.strictEqual(r.reloads, 1);
+  assert.strictEqual(r.state.reset, 'v2.5');
+  assert.ok(r.jar.list.every((c) => /(^|&)hl=fr(&|$)/.test(c.value)));
+  const saved = JSON.parse(r.storage.get('tizentube.autolanguage'));
+  assert.strictEqual(saved.reset, 'v2.5');
+  assert.strictEqual(saved.user, undefined);
+  // Next launch: the user picks English again, and it stays.
+  const next = run({lang: 'fr-FR', hl: 'fr', jar: r.jar, storage: {'tizentube.autolanguage': r.storage.get('tizentube.autolanguage')}, noDrain: true});
+  next.document.cookie = 'PREF=hl=en; expires=Fri, 01 Jan 2036 00:00:00 GMT;';
+  const after = run({lang: 'fr-FR', hl: 'en', jar: next.jar, storage: {'tizentube.autolanguage': next.storage.get('tizentube.autolanguage')}});
+  assert.strictEqual(after.reloads, 0);
+  assert.strictEqual(after.state.result, 'done-before');
+});
+
+test('update to 2.5 on a TV already in the right language: no reload', () => {
+  const r = run({lang: 'fr-FR', hl: 'fr', cookie: 'PREF=hl=fr', storage: {'tizentube.autolanguage': DONE_OLD({hl: 'fr'})}});
+  assert.strictEqual(r.reloads, 0);
+  assert.strictEqual(JSON.parse(r.storage.get('tizentube.autolanguage')).reset, 'v2.5');
 });
 
 test('other sites are left alone', () => {
