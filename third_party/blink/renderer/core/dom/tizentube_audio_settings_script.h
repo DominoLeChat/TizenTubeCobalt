@@ -61,12 +61,13 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   var CROSSFEEDS = ['Désactivé', 'Meier (léger)', 'Chu Moy (moyen)',
                     'bs2b (fort)'];
 
-  // Neutral defaults that suit any device: every boost at 0 dB, only a light
-  // treble restoration. Everything else is left to the user.
+  // Neutral defaults that suit any device: every boost at 0 dB, preamp at
+  // -1 dB for headroom, a light treble restoration and the neural upscaler
+  // on medium. Everything else is left to the user.
   var DEFAULTS = {
     ttcAudioEnabled: true,
     ttcBestAudioStream: true,
-    ttcAudioPreampDb: 0,
+    ttcAudioPreampDb: -1,
     ttcAudioBassMode: 0,
     ttcAudioBassDb: 0,
     ttcAudioBassHz: 80,
@@ -90,8 +91,10 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   };
   for (var band = 0; band < EQ_HZ.length; band++) DEFAULTS[eqKey(band)] = 0;
   // Configurations older than this are reset once to the defaults above.
-  var RESET_BELOW_VERSION = 2;
-  var DEFAULTS_VERSION = 3;
+  // 4 (v2.5.0): everyone on v2.4.0 or older goes back to the neutral preset
+  // with the upscaler on medium, the exciter off and the preamp at -1 dB.
+  var RESET_BELOW_VERSION = 4;
+  var DEFAULTS_VERSION = 4;
 
   function range(from, to, step) {
     var values = [];
@@ -122,8 +125,8 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     return {name: name, description: description, values: all};
   }
   var PRESETS = [
-    preset('Neutre', 'Tout à 0 dB, aigus recréés +2',
-           [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], {}),
+    preset('Neutre', 'Tout à 0 dB, préampli -1 dB, aigus recréés +2',
+           [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], {ttcAudioPreampDb: -1}),
     preset('Basses profondes',
            'Basses dynamiques +9 dB sous 80 Hz, sans saturer',
            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
