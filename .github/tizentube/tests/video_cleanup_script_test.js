@@ -87,7 +87,7 @@ function title(item) {
 
 // An existing configuration keeps its other settings and gets the level.
 {
-  const page = run({ ttcAudioEnabled: true, ttcAudioDefaultsVersion: 3,
+  const page = run({ ttcAudioEnabled: true, ttcAudioDefaultsVersion: 4,
                      ttcAudioBassDb: 6 }, true);
   const config = JSON.parse(page.storage['ytaf-configuration']);
   assert.strictEqual(config.ttcAudioBassDb, 6);
@@ -96,7 +96,7 @@ function title(item) {
 
 // Settings page and player popup: the entry, with its 4 levels.
 {
-  const page = run({ ttcAudioDefaultsVersion: 3, ttcVideoCleanup: 1 }, true);
+  const page = run({ ttcAudioDefaultsVersion: 4, ttcVideoCleanup: 1 }, true);
   const category = settingsPage(page)[0].settingCategoryCollectionRenderer;
   const entry = category.items.find((i) => title(i) === "Nettoyage de l'image");
   assert.ok(entry, 'settings entry');

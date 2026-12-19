@@ -60,7 +60,7 @@ function run(storedConfig) {
 // Existing configuration without the new keys keeps its settings and gets
 // the defaults for the new ones; a later change reaches the engine.
 {
-  const page = run({ ttcAudioEnabled: true, ttcAudioDefaultsVersion: 3,
+  const page = run({ ttcAudioEnabled: true, ttcAudioDefaultsVersion: 4,
                      ttcAudioBassDb: 6, ttcAudioTrebleLevel: 4 });
   const config = JSON.parse(page.storage['ytaf-configuration']);
   assert.strictEqual(config.ttcAudioBassDb, 6);
@@ -74,6 +74,31 @@ function run(storedConfig) {
   assert.deepStrictEqual(last.slice(26), [3, 0, 2]);
   assert.strictEqual(last[13], 6);  // bass dB unchanged
 }
+
+// Configurations from v2.4.0 and older (defaults version 3 or less) go back
+// once to the neutral preset: upscaler medium, exciter off, preamp -1 dB.
+// The best audio stream choice is kept.
+for (const version of [undefined, 2, 3]) {
+  const page = run({ ttcAudioEnabled: false, ttcAudioDefaultsVersion: version,
+                     ttcBestAudioStream: false, ttcAudioPreampDb: -5,
+                     ttcAudioBassDb: 6, ttcAudioEq1000: 4,
+                     ttcAudioUpscaler: 3, ttcAudioExciter: 2 });
+  const config = JSON.parse(page.storage['ytaf-configuration']);
+  assert.strictEqual(config.ttcAudioDefaultsVersion, 4);
+  assert.strictEqual(config.ttcAudioEnabled, true);
+  assert.strictEqual(config.ttcBestAudioStream, false);
+  assert.strictEqual(config.ttcAudioPreampDb, -1);
+  assert.strictEqual(config.ttcAudioBassDb, 0);
+  assert.strictEqual(config.ttcAudioEq1000, 0);
+  assert.strictEqual(config.ttcAudioUpscaler, 2);
+  assert.strictEqual(config.ttcAudioExciter, 0);
+  assert.deepStrictEqual(page.sent[page.sent.length - 1].slice(26), [2, 0, 0]);
+  // ...and that is exactly the "Neutre" preset.
+  assert.ok(/preset\('Neutre'[^)]*\[0, 0, 0, 0, 0, 0, 0, 0, 0, 0\], \{ttcAudioPreampDb: -1\}\)/.test(js));
+}
+
+// A later reset doesn't happen again: a version 4 configuration keeps its
+// settings (checked above with the bass at 6 dB).
 
 // The submenu comes right after the presets, with three settings (Sonic was
 // removed); the

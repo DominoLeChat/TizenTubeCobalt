@@ -61,12 +61,13 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   var CROSSFEEDS = ['Désactivé', 'Meier (léger)', 'Chu Moy (moyen)',
                     'bs2b (fort)'];
 
-  // Neutral defaults that suit any device: every boost at 0 dB, only a light
-  // treble restoration. Everything else is left to the user.
+  // Neutral defaults that suit any device: every boost at 0 dB, preamp at
+  // -1 dB for headroom, a light treble restoration and the neural upscaler
+  // on medium. Everything else is left to the user.
   var DEFAULTS = {
     ttcAudioEnabled: true,
     ttcBestAudioStream: true,
-    ttcAudioPreampDb: 0,
+    ttcAudioPreampDb: -1,
     ttcAudioBassMode: 0,
     ttcAudioBassDb: 0,
     ttcAudioBassHz: 80,
@@ -93,8 +94,10 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   };
   for (var band = 0; band < EQ_HZ.length; band++) DEFAULTS[eqKey(band)] = 0;
   // Configurations older than this are reset once to the defaults above.
-  var RESET_BELOW_VERSION = 2;
-  var DEFAULTS_VERSION = 3;
+  // 4 (v2.5.0): everyone on v2.4.0 or older goes back to the neutral preset
+  // with the upscaler on medium, the exciter off and the preamp at -1 dB.
+  var RESET_BELOW_VERSION = 4;
+  var DEFAULTS_VERSION = 4;
 
   function range(from, to, step) {
     var values = [];
@@ -125,8 +128,8 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     return {name: name, description: description, values: all};
   }
   var PRESETS = [
-    preset('Neutre', 'Tout à 0 dB, aigus recréés +2',
-           [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], {}),
+    preset('Neutre', 'Tout à 0 dB, préampli -1 dB, aigus recréés +2',
+           [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], {ttcAudioPreampDb: -1}),
     preset('Basses profondes',
            'Basses dynamiques +9 dB sous 80 Hz, sans saturer',
            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -562,8 +565,9 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   }
 
   // "Recommandations sur l'écran d'accueil": the switch read by
-  // tizentube_launcher_script.h. Off, the Apple TV Top Shelf shows the app's
-  // colored picture and the Android TV "TizenTube" channel is emptied.
+  // tizentube_launcher_script.h. Off, the Android TV "TizenTube" channel is
+  // emptied. Only shown where that script runs (not on Apple TV, whose Top
+  // Shelf always shows the app's static image).
   var LAUNCHER = 'ttcLauncherRecommendations';
   var LAUNCHER_TITLE = 'Recommandations sur l\'écran d\'accueil';
   function launcherMenu() {
@@ -573,8 +577,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
       options: [
         {
           name: 'Afficher les recommandations',
-          subtitle: 'Apple TV : Top Shelf. Android TV : chaîne TizenTube. ' +
-                    'Désactivé : image TizenTube colorée',
+          subtitle: 'Chaîne TizenTube sur l\'écran d\'accueil Android TV',
           value: LAUNCHER
         }
       ]
@@ -586,8 +589,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     return {
       settingActionRenderer: {
         title: {runs: [{text: LAUNCHER_TITLE}]},
-        summary: {runs: [{text: 'Top Shelf (Apple TV), chaîne TizenTube ' +
-                                 '(Android TV) : ' +
+        summary: {runs: [{text: 'Chaîne TizenTube (Android TV) : ' +
                                  (on ? 'Activées' : 'Désactivées')}]},
         actionLabel: {runs: [{text: LAUNCHER_TITLE}]},
         serviceEndpoint: launcherMenu(),
@@ -658,8 +660,8 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
             thumbnail: {thumbnails: [
               {url: 'https://www.gstatic.com/ytlr/img/parent_code.png'}]}
           }
-        }, launcherSettingItem()].concat(
-            videoCleanupSupported() ? [cleanupSettingItem()] : [])
+        }].concat(window.__ttcLauncher ? [launcherSettingItem()] : [])
+            .concat(videoCleanupSupported() ? [cleanupSettingItem()] : [])
       }
     };
   }
