@@ -80,8 +80,8 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     ttcAudioWidthDb: 0,
     ttcAudioCrossfeed: 0,
     ttcAudioOutputDb: 0,
-    // Neural audio upscaler, medium; the BBE- and Aphex-like effects are
-    // there to try, off by default.
+    // Neural audio upscaler, medium; the Aphex-like exciter is there to
+    // try, off by default. The BBE-like Sonic is no longer offered.
     ttcAudioUpscaler: 2,
     ttcAudioSonic: 0,
     ttcAudioExciter: 0,
@@ -227,7 +227,9 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
       number(config, 'ttcAudioCrossfeed'),
       number(config, 'ttcAudioOutputDb'),
       number(config, 'ttcAudioUpscaler'),
-      number(config, 'ttcAudioSonic'),
+      // Sonic (BBE-like) removed from the menu at Clément's request: always
+      // off, whatever an older configuration stored.
+      0,
       number(config, 'ttcAudioExciter')
     ]);
   }
@@ -401,7 +403,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
 
   function restorationMenu(config) {
     return submenu('Restauration du son compressé',
-                   'Upscaler audio (IA), aigus recréés, Sonic, Exciter',
+                   'Upscaler audio (IA), aigus recréés, Exciter',
                    'restoration', [
       valueMenu(config, 'Upscaler audio (IA)', 'ttcAudioUpscaler',
                 [0, 1, 2, 3], formatName(STRENGTHS),
@@ -412,10 +414,6 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
                 range(0, 6, 1), formatLevel,
                 'Recrée les aigus coupés par la compression, comme le DSEE ' +
                 'de Sony (+1 = léger, +6 = fort)'),
-      valueMenu(config, 'Sonic (type BBE)', 'ttcAudioSonic', [0, 1, 2, 3],
-                formatName(STRENGTHS),
-                'Remet graves et aigus en phase (graves retardés de ' +
-                '2,5 ms) et ravive les aigus quand ils sont faibles'),
       valueMenu(config, 'Exciter (type Aphex)', 'ttcAudioExciter',
                 [0, 1, 2, 3], formatName(STRENGTHS),
                 'Ajoute des harmoniques discrètes au-dessus de 5 kHz : ' +

@@ -66,24 +66,26 @@ function run(storedConfig) {
   assert.strictEqual(config.ttcAudioBassDb, 6);
   assert.strictEqual(config.ttcAudioUpscaler, 2);
   config.ttcAudioUpscaler = 3;
-  config.ttcAudioSonic = 1;
+  config.ttcAudioSonic = 1;  // stored by older versions: now ignored
   config.ttcAudioExciter = 2;
   page.storage['ytaf-configuration'] = JSON.stringify(config);
   page.tick();
   const last = page.sent[page.sent.length - 1];
-  assert.deepStrictEqual(last.slice(26), [3, 1, 2]);
+  assert.deepStrictEqual(last.slice(26), [3, 0, 2]);
   assert.strictEqual(last[13], 6);  // bass dB unchanged
 }
 
-// The submenu comes right after the presets, with the four settings; the
+// The submenu comes right after the presets, with three settings (Sonic was
+// removed); the
 // treble restoration moved there from "Clarté".
 {
   assert.ok(/restorationMenu\(config\),\n\s*equalizerMenu/.test(js));
   const menu = js.split('function restorationMenu')[1].split('function dynamicsMenu')[0];
   for (const key of ['ttcAudioUpscaler', 'ttcAudioTrebleLevel',
-                     'ttcAudioSonic', 'ttcAudioExciter']) {
+                     'ttcAudioExciter']) {
     assert.ok(menu.includes("'" + key + "'"), key);
   }
+  assert.ok(!menu.includes('ttcAudioSonic'));
   const clarity = js.split('function clarityMenu')[1].split('function restorationMenu')[0];
   assert.ok(!clarity.includes('ttcAudioTrebleLevel'));
 }
