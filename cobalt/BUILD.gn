@@ -16,6 +16,7 @@ import("//build/linux/strip_binary.gni")
 import("//build/toolchain/toolchain.gni")
 import("//cobalt/build/locales.gni")
 import("//cobalt/build/modular_executable.gni")
+import("//cobalt/build/tizentube_version.gni")
 import("//testing/test.gni")
 import("//ui/base/ui_features.gni")
 
@@ -151,6 +152,10 @@ if (is_ios && target_platform == "tvos") {
     bundle_identifier = cobalt_bundle_identifier
     entitlements_path = "//cobalt/shell/app/tvos-entitlements.plist"
     info_plist = cobalt_info_plist
+
+    # Version shown by tvOS and sideloading tools (ATVLoadly, Sideloadly):
+    # the TizenTube version, as in the release tag.
+    extra_substitutions = [ "TIZENTUBE_VERSION_NAME=$tizentube_version_name" ]
   }
 
   # Bundles the browser engine and starboard dependencies into a unified, non-thin
