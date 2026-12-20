@@ -234,6 +234,14 @@ bool H5vccTizenTube::IsVideoUpscaleSupported() {
 #endif
 }
 
+bool H5vccTizenTube::IsVideoCleanupSupported() {
+#if BUILDFLAG(IS_IOS_TVOS) || BUILDFLAG(IS_ANDROID)
+  return true;
+#else
+  return false;
+#endif
+}
+
 void H5vccTizenTube::SetVideoCleanup(int32_t level) {
   if (level != starboard::GetVideoCleanupLevel()) {
     LOG(INFO) << "[TizenTube] video cleanup level " << level;

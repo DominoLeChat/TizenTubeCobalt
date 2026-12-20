@@ -30,6 +30,7 @@
 #include "starboard/android/shared/max_media_codec_output_buffers_lookup_table.h"
 #include "starboard/android/shared/media_codec.h"
 #include "starboard/android/shared/media_codec_decoder.h"
+#include "starboard/android/shared/video_cleanup_gl.h"
 #include "starboard/android/shared/video_frame_tracker.h"
 #include "starboard/android/shared/video_surface_texture_bridge.h"
 #include "starboard/android/shared/video_window.h"
@@ -143,6 +144,12 @@ class MediaCodecVideoDecoder : public VideoDecoder,
  private:
   // Attempt to initialize the codec.
   Result<void> InitializeCodec(const VideoStreamInfo& video_stream_info);
+  // Punch-out: when the picture cleanup is on and can run, starts it and
+  // replaces |j_output_surface| with its input surface.
+  void MaybeStartVideoCleanup(
+      JNIEnv* env,
+      const VideoStreamInfo& video_stream_info,
+      jni_zero::ScopedJavaLocalRef<jobject>* j_output_surface);
   void TeardownCodec();
 
   void WriteInputBuffersInternal(const InputBuffers& input_buffers);
@@ -260,6 +267,10 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   // media_codec_factory_ cannot be null.
   const std::unique_ptr<MediaCodec::Factory> media_codec_factory_;
   std::unique_ptr<MediaCodecDecoder> media_decoder_;
+  // TizenTube "Picture cleanup" (punch-out, SDR): MediaCodec decodes into
+  // it, and it draws the filtered frames into the video surface. Created
+  // and destroyed with |media_decoder_|, on the decoder thread.
+  std::unique_ptr<VideoCleanupGl> video_cleanup_;
 
   std::atomic<int32_t> number_of_frames_being_decoded_{0};
   scoped_refptr<Sink> sink_;

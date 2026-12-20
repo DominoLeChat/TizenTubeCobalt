@@ -66,6 +66,13 @@ void VideoSurfaceTextureBridge::UpdateTexImage(
 }
 
 // static
+int64_t VideoSurfaceTextureBridge::GetTimestampNs(
+    JNIEnv* env,
+    const JavaRef<jobject>& surface_texture) {
+  return Java_VideoSurfaceTexture_getTimestampNs(env, surface_texture);
+}
+
+// static
 std::array<float, 16> VideoSurfaceTextureBridge::GetTransformMatrix(
     JNIEnv* env,
     const JavaRef<jobject>& surface_texture) {

@@ -50,7 +50,9 @@ interface H5vccTizenTube {
   void SetVideoUpscale(boolean enabled);
   boolean IsVideoUpscaleSupported();
   // "Picture cleanup": strength of the compression artifact removal,
-  // 0 (off), 1 (light), 2 (medium, default) or 3 (strong). Apple TV only: same
-  // platforms as IsVideoUpscaleSupported().
+  // 0 (off), 1 (light), 2 (medium, default) or 3 (strong). Apple TV (Metal)
+  // and Android TV (OpenGL ES, SDR videos up to 1440p): see
+  // IsVideoCleanupSupported().
   void SetVideoCleanup(long level);
+  boolean IsVideoCleanupSupported();
 };
