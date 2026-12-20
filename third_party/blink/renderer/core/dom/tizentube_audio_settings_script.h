@@ -97,9 +97,6 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   // Neutral defaults that suit any device: every boost at 0 dB, preamp at
   // -1 dB for headroom, a light treble restoration and the neural upscaler
   // on medium. Everything else is left to the user.
-  // Android TV: picture cleanup is off by default (and turned off once for
-  // everyone at the update to 2.6.5, after the 2.6.2-2.6.4 crash).
-  var IS_ANDROID = /Android/.test((window.navigator || {}).userAgent || '');
   var DEFAULTS = {
     ttcAudioEnabled: true,
     ttcBestAudioStream: true,
@@ -125,8 +122,9 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     // Home screen recommendations (tizentube_launcher_script.h).
     ttcLauncherRecommendations: true,
     // "Picture cleanup": compression artifact removal,
-    // 0 off, 1 light, 2 medium, 3 strong.
-    ttcVideoCleanup: IS_ANDROID ? 0 : 2
+    // 0 off, 1 light, 2 medium, 3 strong. Off by default since 2.6.5
+    // (it crashed on Android 14 and lags above 1080p30 on Apple TV).
+    ttcVideoCleanup: 0
   };
   for (var band = 0; band < EQ_HZ.length; band++) DEFAULTS[eqKey(band)] = 0;
   // Configurations older than this are reset once to the defaults above.
@@ -244,9 +242,11 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
       config.ttcAudioDefaultsVersion = DEFAULTS_VERSION;
       changed = true;
     }
-    if (IS_ANDROID && !config.ttcVideoCleanupAndroidReset) {
+    // Turned off once for everyone at the update to 2.6.5; a later choice
+    // is kept.
+    if (!config.ttcVideoCleanupOffReset) {
       config.ttcVideoCleanup = 0;
-      config.ttcVideoCleanupAndroidReset = true;
+      config.ttcVideoCleanupOffReset = true;
       changed = true;
     }
     if (changed) {
