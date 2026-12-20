@@ -33,6 +33,16 @@ std::string Feed(VideoCleanupSpeed* speed, int count, double ms,
   return last;
 }
 
+TEST(VideoCleanupSpeedTest, UpToNinetyPercentOfTheFrameTimeIsFine) {
+  // 4K at 24 fps on Apple TV: 30.8 ms for 41.7 ms between frames played
+  // without a dropped frame.
+  VideoCleanupSpeed speed;
+  speed.Start(3);
+  int64_t time = 0;
+  EXPECT_EQ(Feed(&speed, 300, 35.5, &time), "");
+  EXPECT_EQ(speed.active_level(), 3);
+}
+
 TEST(VideoCleanupSpeedTest, FastEnoughKeepsTheLevel) {
   VideoCleanupSpeed speed;
   speed.Start(2);
@@ -53,21 +63,24 @@ TEST(VideoCleanupSpeedTest, WarmupFramesAreNotCounted) {
   EXPECT_EQ(speed.active_level(), 2);
 }
 
-TEST(VideoCleanupSpeedTest, TooSlowGoesOneLevelLighterThenStops) {
+TEST(VideoCleanupSpeedTest, TooSlowGoesOneLevelLighterButNeverOff) {
   VideoCleanupSpeed speed;
   speed.Start(3);
   int64_t time = 0;
-  EXPECT_EQ(Feed(&speed, 60, 35.0, &time),
-            "lowered to medium, too slow (35.0 ms/frame for 40.0 ms between "
-            "frames)");
+  EXPECT_EQ(Feed(&speed, 60, 38.0, &time),
+            "lowered to medium, too slow (38.0 ms/frame, GPU 34.2 ms, for 40.0 "
+            "ms between frames)");
   EXPECT_EQ(speed.active_level(), 2);
   EXPECT_TRUE(speed.lowered());
-  EXPECT_EQ(Feed(&speed, 60, 35.0, &time).rfind("lowered to light", 0), 0u);
-  EXPECT_EQ(Feed(&speed, 60, 35.0, &time).rfind("stopped, too slow", 0), 0u);
-  EXPECT_TRUE(speed.stopped());
-  EXPECT_EQ(speed.active_level(), 0);
-  // Stopped: nothing more to say.
-  EXPECT_EQ(Feed(&speed, 100, 35.0, &time), "");
+  EXPECT_EQ(Feed(&speed, 60, 38.0, &time).rfind("lowered to light", 0), 0u);
+  EXPECT_EQ(Feed(&speed, 60, 38.0, &time).rfind("light, still too slow", 0),
+            0u);
+  EXPECT_TRUE(speed.too_slow());
+  // Never off.
+  EXPECT_EQ(speed.active_level(), 1);
+  // Said once.
+  EXPECT_EQ(Feed(&speed, 100, 38.0, &time), "");
+  EXPECT_EQ(speed.active_level(), 1);
   // A new stream starts again at the chosen level.
   speed.Start(3);
   EXPECT_EQ(speed.active_level(), 3);
@@ -78,7 +91,7 @@ TEST(VideoCleanupSpeedTest, LoweredStatusSaysSo) {
   VideoCleanupSpeed speed;
   speed.Start(3);
   int64_t time = 0;
-  Feed(&speed, 60, 35.0, &time);
+  Feed(&speed, 60, 38.0, &time);
   Feed(&speed, 30, 20.0, &time);
   EXPECT_EQ(speed.Status("1920×1080"),
             "medium · 1920×1080 (20.0 ms/frame, GPU 18.0 ms), lowered from "

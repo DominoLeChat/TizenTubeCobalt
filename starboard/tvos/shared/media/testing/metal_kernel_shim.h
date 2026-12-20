@@ -74,6 +74,9 @@ struct Plane {
   int width = 0;
   int height = 0;
   int channels = 1;
+  // A 16-bit float texture (R16Float, RG16Float): written values are
+  // rounded to half precision.
+  bool half_float = false;
   std::vector<float> data;
   Plane() = default;
   Plane(int w, int h, int c)
@@ -95,8 +98,12 @@ struct texture2d {
     float* v = plane->at(int(p.x), int(p.y));
     // Like a unorm texture: stored values are clamped to [0, 1] and, for
     // the tests' unorm planes, rounded by the caller's checks.
-    v[0] = value.x;
-    if (plane->channels > 1) v[1] = value.y;
+    v[0] = Store(value.x);
+    if (plane->channels > 1) v[1] = Store(value.y);
+  }
+  float Store(float value) const {
+    return plane->half_float ? static_cast<float>(static_cast<_Float16>(value))
+                             : value;
   }
 };
 
