@@ -3,7 +3,7 @@
 set -euo pipefail
 : "${TT_ROOT:?}" "${TT_SHA:?}" "${TT_REPO_URL:?}"
 
-# Same pin as .github/actions/depot_tools (upstream CI).
+# depot_tools commit pinned by upstream Cobalt CI.
 DEPOT_TOOLS_REF=4a978d8f1f3567d5bd729aec018bfc345a14e1cd
 
 export DEPOT_TOOLS_UPDATE=0 DEPOT_TOOLS_REPORT_BUILD=0 \
