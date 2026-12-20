@@ -103,10 +103,10 @@ function run(opts) {
 // Next video: new title, channel and picture.
 {
   const t = run();
-  t.setVideo({video_id: 'abcdefghijk', title: 'Autre', author: 'Chaîne'});
+  t.setVideo({video_id: 'abcdefghijk', title: 'Other', author: 'Channel'});
   t.tick();
-  assert.strictEqual(t.session.metadata.title, 'Autre');
-  assert.strictEqual(t.session.metadata.artist, 'Chaîne');
+  assert.strictEqual(t.session.metadata.title, 'Other');
+  assert.strictEqual(t.session.metadata.artist, 'Channel');
   assert.ok(t.session.metadata.artwork[0].src.includes('/vi/abcdefghijk/'));
 }
 

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Runs the Metal kernels of "Nettoyage de l'image" on the CPU. Standalone:
+// Runs the Metal kernels of "Picture cleanup" on the CPU. Standalone:
 //
 //   sed -n '/R"MSL(/,/)MSL"/p' \
 //       starboard/tvos/shared/media/video_artifact_filter_kernels.h \

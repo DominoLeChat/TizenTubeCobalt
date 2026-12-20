@@ -1,7 +1,8 @@
-// Tests for the "Nettoyage de l'image" part of the settings script
+// Tests for the "Picture cleanup" part of the settings script
 // (third_party/blink/renderer/core/dom/tizentube_audio_settings_script.h):
 // the level sent to h5vcc.tizentube.SetVideoCleanup, the settings entry and
-// the player shortcut, on Apple TV only.
+// the player shortcut, on Apple TV only; labels in English, or in French when
+// YouTube's interface is in French.
 //
 //   node .github/tizentube/tests/video_cleanup_script_test.js
 'use strict';
@@ -14,7 +15,7 @@ const header = fs.readFileSync(path.join(__dirname,
     '../../../third_party/blink/renderer/core/dom/tizentube_audio_settings_script.h'), 'utf8');
 const js = header.split('R"JS(')[1].split(')JS"')[0];
 
-function run(storedConfig, appleTv) {
+function run(storedConfig, appleTv, hl) {
   const intervals = [];
   const cleanup = [];
   const storage = {};
@@ -22,6 +23,7 @@ function run(storedConfig, appleTv) {
   const resolved = [];
   const app = { instance: { resolveCommand(command) { resolved.push(command); return true; } } };
   const window = {
+    yt: hl ? { config_: { HL: hl } } : undefined,
     localStorage: storage,
     _yttv: { app },
     h5vcc: { tizentube: {
@@ -45,7 +47,7 @@ function run(storedConfig, appleTv) {
 
 function settingsPage(page) {
   const response = page.context.JSON.parse(JSON.stringify({
-    title: { runs: [{ text: 'Paramètres' }] },
+    title: { runs: [{ text: 'Settings' }] },
     items: [{ settingCategoryCollectionRenderer: { categoryId: 'x', items: [] } }],
   }));
   return response.items;
@@ -94,26 +96,32 @@ function title(item) {
   assert.strictEqual(config.ttcVideoCleanup, 2);
 }
 
-// Settings page and player popup: the entry, with its 4 levels.
-{
-  const page = run({ ttcAudioDefaultsVersion: 4, ttcVideoCleanup: 1 }, true);
+// Settings page and player popup: the entry, with its 4 levels, in English
+// by default and in French when YouTube is in French.
+for (const [hl, cleanupTitle, audioTitle, light] of [
+    [undefined, 'Picture cleanup', 'Sound enhancement', 'Light'],
+    ['en-GB', 'Picture cleanup', 'Sound enhancement', 'Light'],
+    ['fr', "Nettoyage de l'image", 'Amélioration du son', 'Léger']]) {
+  const page = run({ ttcAudioDefaultsVersion: 4, ttcVideoCleanup: 1 }, true, hl);
   const category = settingsPage(page)[0].settingCategoryCollectionRenderer;
-  const entry = category.items.find((i) => title(i) === "Nettoyage de l'image");
-  assert.ok(entry, 'settings entry');
-  assert.ok(/Léger/.test(entry.settingActionRenderer.summary.runs[0].text));
+  const entry = category.items.find((i) => title(i) === cleanupTitle);
+  assert.ok(entry, 'settings entry ' + hl);
+  assert.ok(new RegExp(light).test(entry.settingActionRenderer.summary.runs[0].text));
   const menu = entry.settingActionRenderer.serviceEndpoint.customAction;
   assert.strictEqual(menu.action, 'OPTIONS_SHOW');
   assert.strictEqual(menu.parameters.selectedIndex, 1);
+  assert.strictEqual(menu.parameters.menuHeader, cleanupTitle);
+  assert.strictEqual(menu.parameters.options[1].name, light);
   assert.strictEqual(JSON.stringify(menu.parameters.options.map((o) => o.value)), "[0,1,2,3]");
   assert.ok(menu.parameters.options.every((o) => o.key === 'ttcVideoCleanup'));
 
   const items = playerPopup(page);
-  const audio = items.findIndex((i) => title(i) === 'Amélioration du son');
-  const video = items.findIndex((i) => title(i) === "Nettoyage de l'image");
+  const audio = items.findIndex((i) => title(i) === audioTitle);
+  const video = items.findIndex((i) => title(i) === cleanupTitle);
   assert.ok(audio >= 0 && video === audio + 1, 'shortcut after the audio one');
   // Shown again: refreshed, not duplicated.
   const again = playerPopup(page);
-  assert.strictEqual(again.filter((i) => title(i) === "Nettoyage de l'image").length, 1);
+  assert.strictEqual(again.filter((i) => title(i) === cleanupTitle).length, 1);
 }
 
 // Android TV: nothing sent, no entry, no shortcut.
@@ -121,8 +129,8 @@ function title(item) {
   const page = run(null, false);
   assert.deepStrictEqual(page.cleanup, []);
   const category = settingsPage(page)[0].settingCategoryCollectionRenderer;
-  assert.ok(!category.items.some((i) => title(i) === "Nettoyage de l'image"));
-  assert.ok(!playerPopup(page).some((i) => title(i) === "Nettoyage de l'image"));
+  assert.ok(!category.items.some((i) => title(i) === 'Picture cleanup'));
+  assert.ok(!playerPopup(page).some((i) => title(i) === 'Picture cleanup'));
 }
 
 console.log('video_cleanup_script_test: OK');

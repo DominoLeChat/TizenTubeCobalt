@@ -42,7 +42,7 @@ namespace blink {
 //     Restricted Mode hides are dropped, as is any video whose check failed
 //     (network error, bot check...). Results are cached in localStorage.
 //
-// The "Recommandations sur l'écran d'accueil" switch (configuration key
+// The "Home screen recommendations" switch (configuration key
 // "ttcLauncherRecommendations" in localStorage "ytaf-configuration", see
 // tizentube_audio_settings_script.h) turns this off: an empty list is sent
 // once, so the Top Shelf shows the app's static picture again and the Android

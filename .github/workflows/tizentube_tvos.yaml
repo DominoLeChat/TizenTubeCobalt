@@ -5,7 +5,7 @@
 # changed.
 #
 # The result (artifact "tizentube-tvos-unsigned") must be signed and installed
-# from a Mac with .github/tizentube/tvos/installer-apple-tv.sh: a free Apple
+# from a Mac with .github/tizentube/tvos/install-apple-tv.sh: a free Apple
 # account cannot sign anywhere else.
 name: TizenTube tvOS
 

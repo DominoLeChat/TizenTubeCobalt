@@ -17,7 +17,7 @@
 
 namespace starboard {
 
-// The Metal kernels of "Nettoyage de l'image" (video_artifact_filter.mm),
+// The Metal kernels of "Picture cleanup" (video_artifact_filter.mm),
 // compiled at run time, so that the build needs no Metal toolchain step.
 //
 // Two passes per plane (luma Y, then chroma CbCr at half resolution):

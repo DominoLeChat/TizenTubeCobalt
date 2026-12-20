@@ -44,8 +44,8 @@ enum class VideoArtifactDepth {
   kTenBitIn16,
 };
 
-// The parameters of one plane for strength |level| (1 Léger, 2 Moyen,
-// 3 Fort). |video_height| is the luma height: distances grow with the
+// The parameters of one plane for strength |level| (1 Light, 2 Medium,
+// 3 Strong). |video_height| is the luma height: distances grow with the
 // picture so that the result looks the same at any resolution.
 inline VideoArtifactParams MakeVideoArtifactParams(int level,
                                                    int video_height,
@@ -56,7 +56,7 @@ inline VideoArtifactParams MakeVideoArtifactParams(int level,
   // encodes at YouTube's lowest 1080p bitrates (~400 kb/s): the luma range
   // stays under the contrast of fine detail; chroma, which carries little
   // detail and the worst blotches, gets more.
-  //                                 off   Léger Moyen Fort
+  //                                 off   Light Medium Strong
   static constexpr float kLumaRange[] = {0.f, 1.5f, 2.5f, 3.5f};
   static constexpr float kChromaRange[] = {0.f, 3.f, 6.f, 10.f};
   static constexpr float kGuide[] = {0.f, 2.f, 2.5f, 3.f};

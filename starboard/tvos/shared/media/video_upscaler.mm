@@ -101,13 +101,11 @@ bool IsTenBit(OSType format) {
          format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
 }
 
-// "3,1": decimal comma, like the rest of the overlay.
+// "3.1", like the rest of the overlay.
 std::string Decimal(double value) {
   char text[32];
   snprintf(text, sizeof(text), "%.1f", value);
-  std::string result = text;
-  std::replace(result.begin(), result.end(), '.', ',');
-  return result;
+  return text;
 }
 
 std::string Size(int width, int height) {
@@ -116,7 +114,7 @@ std::string Size(int width, int height) {
 
 std::string Describe(NSError* error) {
   if (!error) {
-    return "erreur inconnue";
+    return "unknown error";
   }
   return std::string([error.domain UTF8String] ?: "") + " " +
          std::to_string(error.code);
@@ -201,16 +199,16 @@ struct VideoUpscaler::State {
     if (!configuration_class || !processor_class ||
         !NSClassFromString(@"VTFrameProcessorFrame") ||
         !NSClassFromString(@"VTLowLatencySuperResolutionScalerParameters")) {
-      reason = "indisponible, tvOS 26 ou plus requis";
+      reason = "unavailable, needs tvOS 26 or later";
       return;
     }
     if (![configuration_class isSupported]) {
-      reason = "non pris en charge par cet appareil";
+      reason = "not supported by this device";
       return;
     }
     if (height >= screen_height) {
-      reason = "inutile, " + Size(width, height) +
-               " couvre déjà l'écran (" + std::to_string(screen_height) +
+      reason = "not needed, " + Size(width, height) +
+               " already covers the screen (" + std::to_string(screen_height) +
                "p)";
       return;
     }
@@ -227,8 +225,8 @@ struct VideoUpscaler::State {
       for (float f : factors) {
         list += (list.empty() ? "x" : ", x") + Decimal(f);
       }
-      reason = "aucun facteur adapté pour " + Size(width, height) + " (" +
-               (list.empty() ? "taille non prise en charge" : list) + ")";
+      reason = "no suitable factor for " + Size(width, height) + " (" +
+               (list.empty() ? "size not supported" : list) + ")";
       return;
     }
 
@@ -238,7 +236,7 @@ struct VideoUpscaler::State {
                                                       frameHeight:height
                                                       scaleFactor:chosen];
     if (!configuration) {
-      reason = "configuration refusée pour " + Size(width, height);
+      reason = "configuration refused for " + Size(width, height);
       return;
     }
     bool format_supported = false;
@@ -252,7 +250,7 @@ struct VideoUpscaler::State {
       // HDR to a format the scaler takes would lose the HDR.
       reason = std::string("format ") + FourCc(format) +
                (IsTenBit(format) ? " (HDR 10 bits)" : "") +
-               " non pris en charge";
+               " not supported";
       return;
     }
 
@@ -262,7 +260,7 @@ struct VideoUpscaler::State {
     // May load the model: takes longer than one frame, once.
     if (![new_processor startSessionWithConfiguration:configuration
                                                 error:&error]) {
-      reason = "démarrage impossible (" + Describe(error) + ")";
+      reason = "could not start (" + Describe(error) + ")";
       return;
     }
 
@@ -285,7 +283,7 @@ struct VideoUpscaler::State {
     if (result != kCVReturnSuccess) {
       pool = nullptr;
       [new_processor endSession];
-      reason = "mémoire insuffisante (" + std::to_string(result) + ")";
+      reason = "not enough memory (" + std::to_string(result) + ")";
       return;
     }
 
@@ -321,7 +319,7 @@ struct VideoUpscaler::State {
                          Size(output_width, output_height) + " (x" +
                          Decimal(factor);
     if (frames > 0) {
-      status += ", " + Decimal(average_ms) + " ms/image";
+      status += ", " + Decimal(average_ms) + " ms/frame";
     }
     return status + ")";
   }
@@ -337,7 +335,7 @@ bool VideoUpscaler::WillUpscale(CVPixelBufferRef source) {
   State& s = *state_;
   if (!IsVideoUpscaleEnabled()) {
     // The scaler stays ready in case the setting is switched back on.
-    s.Report("désactivé (SetVideoUpscale)");
+    s.Report("off (SetVideoUpscale)");
     return false;
   }
   if (!source) {
@@ -400,7 +398,7 @@ CVPixelBufferRef VideoUpscaler::Upscale(CVPixelBufferRef source,
 
   if (!processed) {
     CVPixelBufferRelease(destination);
-    s.Stop("erreur (" + Describe(error) + ")");
+    s.Stop("error (" + Describe(error) + ")");
     s.Report(s.reason);
     return nullptr;
   }
@@ -408,9 +406,9 @@ CVPixelBufferRef VideoUpscaler::Upscale(CVPixelBufferRef source,
   CVBufferPropagateAttachments(source, destination);
 
   if (!s.MeasureSpeed(elapsed_ms, presentation_time)) {
-    const std::string why = "arrêté, trop lent (" + Decimal(s.average_ms) +
-                            " ms/image pour " +
-                            Decimal(s.frame_interval_ms) + " ms entre images)";
+    const std::string why = "stopped, too slow (" + Decimal(s.average_ms) +
+                            " ms/frame for " +
+                            Decimal(s.frame_interval_ms) + " ms between frames)";
     s.Stop(why);
     s.Report(s.reason);
     // This frame is done: show it.

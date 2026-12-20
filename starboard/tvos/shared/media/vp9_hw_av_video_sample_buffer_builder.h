@@ -80,11 +80,11 @@ class Vp9HwAVVideoSampleBufferBuilder : public AVVideoSampleBufferBuilder {
   CMVideoFormatDescriptionRef format_description_ = nullptr;
   int session_width_ = 0;
   int session_height_ = 0;
-  // "Upscale vidéo", made with the first decoded frame. Kept across seeks
+  // "Video upscale", made with the first decoded frame. Kept across seeks
   // (Reset()), so its model is loaded once per video. Only used on
   // |decoder_thread_|, and destroyed after it stopped.
   std::unique_ptr<VideoUpscaler> upscaler_;
-  // "Nettoyage de l'image", made with the first decoded frame too.
+  // "Picture cleanup", made with the first decoded frame too.
   std::unique_ptr<VideoArtifactFilter> artifact_filter_;
   const size_t max_number_of_cached_frames_;
   const size_t preroll_frame_count_;

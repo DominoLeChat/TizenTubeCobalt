@@ -64,11 +64,11 @@ function makeEnv(opts) {
       getItem: (k) => (storage.has(k) ? storage.get(k) : null),
       setItem: (k, v) => storage.set(k, String(v)),
     },
-    navigator: { language: opts.lang || 'fr-FR' },
+    navigator: { language: opts.lang || 'en-US' },
     document: {
       hidden: false,
       body,
-      documentElement: { lang: opts.lang || 'fr' },
+      documentElement: { lang: opts.lang || 'en' },
       createElement: element,
       getElementById: (id) => nodes.find((n) => n.id === id) || null,
       querySelectorAll: (sel) => (sel === 'video' && opts.withVideo ? [video] : []),
@@ -129,17 +129,18 @@ test('no request during startup, banner after the first check', async () => {
   assert.ok(env.fetches[0].url.endsWith('/repos/DominoLeChat/TizenTubeCobalt/releases/latest'));
   assert.strictEqual(env.fetches[0].init.credentials, 'omit');
   assert.ok(env.banner(), 'banner shown');
-  assert.match(env.text(), /Mise à jour disponible : TizenTube Cobalt 2\.2\.0/);
-  assert.match(env.text(), /Version installée : 2\.1\.1/);
+  assert.match(env.text(), /Update available: TizenTube Cobalt 2\.2\.0/);
+  assert.match(env.text(), /Installed version: 2\.1\.1/);
   assert.match(env.text(), /ATVLoadly/);
   await env.advance(16 * 1000);
   assert.ok(!env.banner(), 'banner hidden after 15 s');
 });
 
-test('English text', async () => {
-  const env = makeEnv({ lang: 'en-US' });
+test('French text when the interface is in French', async () => {
+  const env = makeEnv({ lang: 'fr-FR' });
   await env.advance(61 * 1000);
-  assert.match(env.text(), /Update available: TizenTube Cobalt 2\.2\.0/);
+  assert.match(env.text(), /Mise à jour disponible : TizenTube Cobalt 2\.2\.0/);
+  assert.match(env.text(), /Version installée : 2\.1\.1/);
 });
 
 test('up to date: nothing shown', async () => {

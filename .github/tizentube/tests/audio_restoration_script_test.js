@@ -1,4 +1,4 @@
-// Tests for the "Restauration du son compressé" part of the audio settings
+// Tests for the "Compressed audio restoration" part of the audio settings
 // script (third_party/blink/renderer/core/dom/tizentube_audio_settings_script.h).
 //
 //   node .github/tizentube/tests/audio_restoration_script_test.js
@@ -93,8 +93,8 @@ for (const version of [undefined, 2, 3]) {
   assert.strictEqual(config.ttcAudioUpscaler, 2);
   assert.strictEqual(config.ttcAudioExciter, 0);
   assert.deepStrictEqual(page.sent[page.sent.length - 1].slice(26), [2, 0, 0]);
-  // ...and that is exactly the "Neutre" preset.
-  assert.ok(/preset\('Neutre'[^)]*\[0, 0, 0, 0, 0, 0, 0, 0, 0, 0\], \{ttcAudioPreampDb: -1\}\)/.test(js));
+  // ...and that is exactly the "Neutral" preset.
+  assert.ok(/preset\(L\('Neutral', 'Neutre'\),[^\]]*\[0, 0, 0, 0, 0, 0, 0, 0, 0, 0\], \{ttcAudioPreampDb: -1\}\)/.test(js));
 }
 
 // A later reset doesn't happen again: a version 4 configuration keeps its
@@ -102,7 +102,7 @@ for (const version of [undefined, 2, 3]) {
 
 // The submenu comes right after the presets, with three settings (Sonic was
 // removed); the
-// treble restoration moved there from "Clarté".
+// treble restoration moved there from "Clarity".
 {
   assert.ok(/restorationMenu\(config\),\n\s*equalizerMenu/.test(js));
   const menu = js.split('function restorationMenu')[1].split('function dynamicsMenu')[0];

@@ -342,7 +342,7 @@ inline constexpr char kTizenTubeQualityBadgeScript[] = R"JS((function() {
     return null;
   }
 
-  // The last text of the tile's metadata ("12 k vues • il y a 2 jours"), the
+  // The last text of the tile's metadata ("12K views • 2 days ago"), the
   // badge goes right after it, like YouTube's old "4K" badge.
   function metadataAnchor(host) {
     var tile = host.closest && host.closest('ytlr-tile-renderer');

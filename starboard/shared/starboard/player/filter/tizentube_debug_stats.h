@@ -58,8 +58,8 @@ class TizenTubeDebugStats {
   // "1280×720 → 2560×1440 (x2, 3,1 ms/image)" or why it does nothing.
   // Empty when the platform has no upscaler.
   static void ReportVideoUpscale(const std::string& status);
-  // What "Nettoyage de l'image" (compression artifact removal) does with
-  // the playing video, e.g. "moyen · 1920×1080 en 10 bits (1,2 ms/image)",
+  // What "Picture cleanup" (compression artifact removal) does with
+  // the playing video, e.g. "medium · 1920×1080 in 10 bits (1.2 ms/frame)",
   // or why it does nothing. Empty when the platform has no such filter.
   static void ReportVideoCleanup(const std::string& status);
 
@@ -93,7 +93,7 @@ class TizenTubeDebugStats {
   // What the compressed stream itself says, e.g. "AAC-LC" or "Opus CELT,
   // bande 20 kHz, trames de 20 ms".
   static void ReportAudioCodecDetail(const std::string& detail);
-  // Where the sound goes, e.g. "HDMI (LG TV), 48000 Hz, 2 canaux".
+  // Where the sound goes, e.g. "HDMI (LG TV), 48000 Hz, 2 channels".
   static void ReportAudioOutput(const std::string& output);
   // Decoded PCM (interleaved float), before (|after_effects| false) or after
   // the audio effects: measures its bandwidth, the highest frequency that

@@ -58,9 +58,9 @@ ${['LEANBACK001', 'LEANBACK002'].map((id, i) => `
     <ytlr-thumbnail-overlay-time-status-renderer><span><yt-formatted-string>17:55</yt-formatted-string></span></ytlr-thumbnail-overlay-time-status-renderer>
   </ytlr-tile-header-renderer>
   <ytlr-tile-metadata-renderer style="display: block; color: #aaa; font: 20px Arial">
-    <div><yt-formatted-string>Titre de la vidéo</yt-formatted-string></div>
-    <div><span><yt-formatted-string>Chaîne</yt-formatted-string></span></div>
-    <div><span><yt-formatted-string>12 k vues</yt-formatted-string></span><span> • </span><span><yt-formatted-string>il y a 2 jours</yt-formatted-string></span></div>
+    <div><yt-formatted-string>Video title</yt-formatted-string></div>
+    <div><span><yt-formatted-string>Channel</yt-formatted-string></span></div>
+    <div><span><yt-formatted-string>12K views</yt-formatted-string></span><span> • </span><span><yt-formatted-string>2 days ago</yt-formatted-string></span></div>
   </ytlr-tile-metadata-renderer>
 </ytlr-tile-renderer>`).join('')}
 <div class="hero" style="background-image: url(https://i.ytimg.com/vi/BIGHERO0001/maxresdefault.jpg)"></div>

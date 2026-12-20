@@ -18,7 +18,7 @@
 namespace blink {
 
 // "New version available" notice for Apple TV, where the app cannot install
-// updates: they are sideloaded (ATVLoadly, or installer-apple-tv.sh on a Mac).
+// updates: they are sideloaded (ATVLoadly, or install-apple-tv.sh on a Mac).
 // So it only tells the user, it never downloads anything.
 //
 // A minute after startup, then every 6 hours while the app runs (and when the
@@ -201,13 +201,13 @@ inline constexpr char kTizenTubeUpdateNoticeScript[] = R"JS((function() {
         title: 'Mise à jour disponible : TizenTube Cobalt ' + notice.version,
         body: 'Version installée : ' + (notice.installed || '?') +
             '. Installez la nouvelle version depuis votre Mac ' +
-            '(installer-apple-tv.sh) ou avec ATVLoadly.'
+            '(install-apple-tv.sh) ou avec ATVLoadly.'
       };
     }
     return {
       title: 'Update available: TizenTube Cobalt ' + notice.version,
       body: 'Installed version: ' + (notice.installed || '?') +
-          '. Install the new version from your Mac (installer-apple-tv.sh) ' +
+          '. Install the new version from your Mac (install-apple-tv.sh) ' +
           'or with ATVLoadly.'
     };
   }

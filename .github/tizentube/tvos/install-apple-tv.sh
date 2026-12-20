@@ -1,15 +1,15 @@
 #!/bin/bash
-# Installe TizenTube sur l'Apple TV depuis un Mac, avec un compte Apple gratuit.
+# Installs TizenTube on an Apple TV from a Mac, with a free Apple account.
 #
-#   bash installer-apple-tv.sh [chemin/vers/tizentube-tvos-unsigned.zip]
+#   bash install-apple-tv.sh [path/to/tizentube-tvos-unsigned.zip]
 #
-# 1. Télécharge l'artefact « tizentube-tvos-unsigned » du dernier build
-#    « TizenTube tvOS » réussi (onglet Actions du dépôt TizenTubeCobalt) et
-#    mets-le à côté de ce script (ou dans Téléchargements).
-# 2. Lance ce script. Il signe l'app avec ton compte, l'installe sur l'Apple
-#    TV et la lance, en passant par Xcode (Apple ne permet pas d'installer sur
-#    une Apple TV en ligne de commande).
-# Avec un compte gratuit, l'app expire au bout de 7 jours : relance le script.
+# 1. Download the "tizentube-tvos-unsigned" artifact of the latest successful
+#    "TizenTube tvOS" build (Actions tab of the TizenTubeCobalt repository) and
+#    put it next to this script (or in Downloads).
+# 2. Run this script. It signs the app with your account, installs it on the
+#    Apple TV and launches it, through Xcode (Apple does not allow installing
+#    on an Apple TV from the command line).
+# With a free account, the app expires after 7 days: run the script again.
 set -euo pipefail
 
 BUNDLE_ID="io.github.dominolechat.tizentube"
@@ -18,26 +18,26 @@ DIR="$(dirname "$SCRIPT")/tizentube-tvos"
 mkdir -p "$DIR"
 cd "$DIR"
 
-etape() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
-attendre() { printf '\033[1;33m%s\033[0m\n' "$*"; read -r -p "Appuie sur Entrée quand c'est fait... " _; }
-stop() { printf '\n\033[1;31mProblème : %s\033[0m\n' "$*"; exit 1; }
+step() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
+wait_user() { printf '\033[1;33m%s\033[0m\n' "$*"; read -r -p "Press Enter when done... " _; }
+stop() { printf '\n\033[1;31mProblem: %s\033[0m\n' "$*"; exit 1; }
 
 # 1. Xcode ------------------------------------------------------------------
-etape "1/6 Vérification de Xcode"
+step "1/6 Checking Xcode"
 if ! xcodebuild -version >/dev/null 2>&1; then
   XC=$(ls -d /Applications/Xcode*.app /Volumes/*/Xcode*.app 2>/dev/null | head -1 || true)
   if [ -n "$XC" ]; then
-    echo "Xcode trouvé dans $XC, je le sélectionne (mot de passe du Mac demandé)."
+    echo "Xcode found in $XC, selecting it (the Mac password is needed)."
     sudo xcode-select -s "$XC/Contents/Developer"
   else
     cat <<'TXT'
-Xcode n'est pas installé. Deux possibilités :
- A) Assez de place (25 Go libres) : installe-le depuis l'App Store
-    (la page va s'ouvrir), puis relance ce script.
- B) Peu de place : télécharge le fichier .xip de Xcode sur
-    https://developer.apple.com/download/applications/ (connexion Apple ID),
-    copie-le sur ton SSD externe et double-clique dessus pour l'extraire
-    LÀ-BAS. Relance ensuite ce script : il trouvera Xcode sur le SSD.
+Xcode is not installed. Two options:
+ A) Enough space (25 GB free): install it from the App Store
+    (the page will open), then run this script again.
+ B) Little space: download the Xcode .xip file from
+    https://developer.apple.com/download/applications/ (Apple ID sign-in),
+    copy it to your external SSD and double-click it to extract it
+    THERE. Then run this script again: it will find Xcode on the SSD.
 TXT
     open "macappstore://apps.apple.com/app/id497799835" || true
     exit 1
@@ -45,21 +45,21 @@ TXT
 fi
 xcodebuild -version | head -1
 if ! xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
-  echo "Premier lancement de Xcode : licence et composants (mot de passe du Mac demandé)."
+  echo "First Xcode launch: license and components (the Mac password is needed)."
   sudo xcodebuild -license accept
   sudo xcodebuild -runFirstLaunch
 fi
 if [ ! -f .tvos_ok ]; then
-  echo "Vérification / téléchargement de la plateforme tvOS (quelques Go la première fois)..."
-  xcodebuild -downloadPlatform tvOS || echo "(plateforme tvOS sans doute déjà présente, on continue)"
+  echo "Checking / downloading the tvOS platform (a few GB the first time)..."
+  xcodebuild -downloadPlatform tvOS || echo "(tvOS platform probably already there, continuing)"
   touch .tvos_ok
 fi
 
-# 2. Compte Apple -----------------------------------------------------------
-etape "2/6 Compte Apple pour signer l'app"
-# L'identifiant d'équipe (10 caractères) n'est plus affiché par Xcode : on le
-# cherche dans les réglages de Xcode, puis dans le certificat de développement
-# (champ OU), puis dans les profils déjà téléchargés.
+# 2. Apple account --------------------------------------------------------
+step "2/6 Apple account to sign the app"
+# Xcode no longer shows the team ID (10 characters): look for it in the
+# development certificate (OU field), then in Xcode's preferences, then in the
+# provisioning profiles already downloaded.
 team_from_prefs() {
   defaults read com.apple.dt.Xcode 2>/dev/null \
     | grep -Eo '[Tt]eam(ID|Identifier) = "?[A-Z0-9]{10}' | head -1 | grep -Eo '[A-Z0-9]{10}$' || true
@@ -90,64 +90,64 @@ TEAM="$(cat .team 2>/dev/null || true)"
 [ -z "$TEAM" ] && TEAM="$(team_id)"
 if [ -z "$TEAM" ]; then
   open -a "$(xcode-select -p)/../.." || true
-  attendre "Dans Xcode (qui vient de s'ouvrir) :
-  1) menu Xcode > Settings (Réglages) > Apple Accounts. Si ton compte n'y est pas : bouton + (ou Sign In...) et connecte-toi avec ton Apple ID (un compte gratuit suffit).
-  2) Clique sur « Personal Team », puis sur « Manage Certificates... ».
-  3) Clique sur le + en bas à gauche, choisis « Apple Development », puis « Done ».
-  4) Quitte Xcode."
+  wait_user "In Xcode (which just opened):
+  1) Xcode menu > Settings > Apple Accounts. If your account is not there: + button (or Sign In...) and sign in with your Apple ID (a free account is enough).
+  2) Click \"Personal Team\", then \"Manage Certificates...\".
+  3) Click + at the bottom left, choose \"Apple Development\", then \"Done\".
+  4) Quit Xcode."
   TEAM="$(team_id)"
 fi
 if [ -z "$TEAM" ]; then
-  echo "Je n'ai toujours pas trouvé l'identifiant d'équipe. Voici les certificats vus par le Mac :"
+  echo "Still no team ID found. Here are the certificates the Mac sees:"
   security find-identity -v -p codesigning || true
-  echo "Si tu ne sais pas lequel prendre, envoie une capture de ce Terminal à Claude."
-  read -r -p "Tape ce code (ou envoie une capture à Claude) : " TEAM
+  echo "If you don't know which one to pick, send a screenshot of this Terminal to Claude."
+  read -r -p "Type the code (or send a screenshot to Claude): " TEAM
 fi
-[ -z "$TEAM" ] && stop "pas d'identifiant d'équipe, impossible de signer."
+[ -z "$TEAM" ] && stop "no team ID, the app cannot be signed."
 echo "$TEAM" > .team
-echo "Équipe : $TEAM"
+echo "Team: $TEAM"
 
-# 3. App non signée -----------------------------------------------------------
-etape "3/6 Récupération de l'app compilée par GitHub"
+# 3. Unsigned app -----------------------------------------------------------
+step "3/6 Getting the app built by GitHub"
 ZIP="${1:-}"
 if [ -z "$ZIP" ]; then
   ZIP="$(ls -t "$(dirname "$SCRIPT")"/tizentube-tvos-unsigned*.zip "$(dirname "$SCRIPT")"/TizenTube-tvOS-unsigned*.zip \
     "$HOME"/Downloads/tizentube-tvos-unsigned*.zip "$HOME"/Downloads/TizenTube-tvOS-unsigned*.zip 2>/dev/null | head -1 || true)"
 fi
 if [ -n "$ZIP" ] && [ -f "$ZIP" ]; then
-  echo "Archive : $ZIP"
+  echo "Archive: $ZIP"
   rm -rf unpack && mkdir unpack
   ditto -x -k "$ZIP" unpack
-  # L'artefact GitHub contient lui-même un zip.
+  # The GitHub artifact itself contains a zip.
   for inner in unpack/*.zip; do [ -f "$inner" ] && ditto -x -k "$inner" unpack && rm -f "$inner"; done
   SRC_APP="$(find unpack -maxdepth 2 -name '*.app' -type d | head -1)"
-  [ -n "$SRC_APP" ] || stop "pas d'app (.app) dans $ZIP."
+  [ -n "$SRC_APP" ] || stop "no app (.app) in $ZIP."
   rm -rf cobalt.app && ditto "$SRC_APP" cobalt.app
 elif [ ! -d cobalt.app ]; then
   open "https://github.com/DominoLeChat/TizenTubeCobalt/actions/workflows/tizentube_tvos.yaml" || true
-  stop "télécharge l'artefact « tizentube-tvos-unsigned » du dernier build réussi (la page vient de s'ouvrir), mets-le dans Téléchargements, puis relance le script."
+  stop "download the \"tizentube-tvos-unsigned\" artifact of the latest successful build (the page just opened), put it in Downloads, then run the script again."
 fi
 EXE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' cobalt.app/Info.plist)"
-echo "App : cobalt.app (exécutable $EXE)"
+echo "App: cobalt.app (executable $EXE)"
 
-# tvOS n'active le décodeur VP9 qu'aux apps compilées avec un SDK récent : si
-# GitHub a utilisé un SDK plus ancien, on annonce le SDK 26.2 dans le binaire.
+# tvOS only enables the VP9 decoder for apps built with a recent SDK: if
+# GitHub used an older SDK, the binary is marked as built with SDK 26.2.
 SDK_LINE="$(xcrun vtool -show-build "cobalt.app/$EXE" 2>/dev/null | awk '/sdk/{print $2; exit}')"
 MINOS="$(xcrun vtool -show-build "cobalt.app/$EXE" 2>/dev/null | awk '/minos/{print $2; exit}')"
-echo "SDK du binaire : ${SDK_LINE:-?}  (tvOS minimum ${MINOS:-?})"
+echo "Binary SDK: ${SDK_LINE:-?}  (minimum tvOS ${MINOS:-?})"
 if [ -n "$SDK_LINE" ] && [ -n "$MINOS" ] && [ "${SDK_LINE%%.*}" -lt 26 ]; then
   xcrun vtool -set-build-version tvos "$MINOS" 26.2 -replace -output "cobalt.app/$EXE.new" "cobalt.app/$EXE"
   mv "cobalt.app/$EXE.new" "cobalt.app/$EXE"
-  echo "SDK annoncé : 26.2"
+  echo "SDK set to: 26.2"
 fi
 
-# 4. Projet Xcode « enveloppe » ------------------------------------------------
-# Xcode signe et installe une app vide du même identifiant ; juste avant la
-# signature, une étape remplace son contenu par TizenTube.
-etape "4/6 Préparation du projet Xcode"
+# 4. "Wrapper" Xcode project --------------------------------------------------
+# Xcode signs and installs an empty app with the same identifier; just before
+# signing, a build step replaces its content with TizenTube.
+step "4/6 Preparing the Xcode project"
 mkdir -p Sources
 cat > Sources/main.swift <<'SWIFT'
-// Remplacé par l'app TizenTube avant la signature.
+// Replaced with the TizenTube app before signing.
 print("TizenTube")
 SWIFT
 cat > replace.sh <<'SH'
@@ -155,25 +155,26 @@ cat > replace.sh <<'SH'
 set -euo pipefail
 APP="$TARGET_BUILD_DIR/$WRAPPER_NAME"
 SRC="$PROJECT_DIR/cobalt.app"
-# Sans PlugIns : plus d'extension Top Shelf, l'Apple TV montre l'image fixe
-# de l'app (les triangles colorés). Retire aussi celle d'une ancienne version.
+# Without PlugIns: no Top Shelf extension, the Apple TV shows the app's static
+# image (the colored triangles). Also removes the one from an older version.
 rsync -a --delete --exclude embedded.mobileprovision --exclude _CodeSignature --exclude PlugIns "$SRC/" "$APP/"
 rm -rf "$APP/PlugIns"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $PRODUCT_BUNDLE_IDENTIFIER" "$APP/Info.plist"
-# Code imbriqué (frameworks, bibliothèques) : signé ici, l'app elle-même est
-# signée ensuite par Xcode.
+# Nested code (frameworks, libraries): signed here, the app itself is then
+# signed by Xcode.
 find "$APP" -mindepth 1 \( -name '*.framework' -o -name '*.dylib' \) -prune -print0 |
   while IFS= read -r -d '' item; do
     /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --timestamp=none "$item"
   done
 SH
 chmod +x replace.sh
-# Autorisations (entitlements) de l'app.
-# Le moteur (Blink, V8) réserve de grandes plages d'adresses mémoire virtuelles.
-# Ces autorisations exigent un compte développeur payant : TT_AVEC_EVA=1 pour les demander.
+# The app's entitlements.
+# The engine (Blink, V8) reserves large ranges of virtual memory addresses.
+# These entitlements need a paid developer account: TT_WITH_EVA=1 to request
+# them (TT_AVEC_EVA=1, its old name, still works).
 write_project_yml() {
   local ent_props="" ent_yml=""
-  if [ "${TT_AVEC_EVA:-0}" = "1" ]; then
+  if [ "${TT_WITH_EVA:-${TT_AVEC_EVA:-0}}" = "1" ]; then
     ent_props="        com.apple.developer.kernel.extended-virtual-addressing: true
         com.apple.developer.kernel.increased-memory-limit: true
 "
@@ -197,7 +198,7 @@ $SCHEME_YML
     sources: [Sources]
 $ent_yml
     postBuildScripts:
-      - name: Remplacer par TizenTube
+      - name: Replace with TizenTube
         path: replace.sh
         basedOnDependencyAnalysis: false
     settings:
@@ -217,8 +218,8 @@ YML
   rm -rf TizenTubeTV.xcodeproj
   tools/xcodegen/bin/xcodegen generate --quiet
 }
-# Options de lancement pour les essais (appliquées seulement quand Xcode lance
-# l'app), ex. : TT_ARGS="--disable-quic" bash installer-apple-tv.sh
+# Launch options for testing (only applied when Xcode launches the app),
+# e.g.: TT_ARGS="--disable-quic" bash install-apple-tv.sh
 SCHEME_YML="    scheme: {}"
 if [ -n "${TT_ARGS:-}" ]; then
   SCHEME_YML="    scheme:
@@ -227,10 +228,10 @@ if [ -n "${TT_ARGS:-}" ]; then
     SCHEME_YML="$SCHEME_YML
         \"$arg\": true"
   done
-  echo "Options de lancement : $TT_ARGS"
+  echo "Launch options: $TT_ARGS"
 fi
 if [ ! -x tools/xcodegen/bin/xcodegen ]; then
-  echo "Téléchargement de XcodeGen..."
+  echo "Downloading XcodeGen..."
   mkdir -p tools
   curl -fsSL -o tools/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
   (cd tools && unzip -q -o xcodegen.zip)
@@ -238,7 +239,7 @@ fi
 write_project_yml
 
 # 5. Apple TV ---------------------------------------------------------------
-etape "5/6 Recherche de l'Apple TV"
+step "5/6 Looking for the Apple TV"
 find_tv() {
   xcrun devicectl list devices --json-output "$DIR/devices.json" >/dev/null 2>&1 || true
   xcrun python3 - "$DIR/devices.json" <<'PY'
@@ -258,19 +259,19 @@ PY
 TV="$(find_tv)"
 if [ -z "$TV" ]; then
   open -a "$(xcode-select -p)/../.." || true
-  attendre "Jumelage (une seule fois) :
-  1) Apple TV et Mac sur le même réseau.
-  2) Sur l'Apple TV : Réglages > Télécommandes et appareils > App Remote et appareils (reste sur cet écran).
-  3) Dans Xcode : menu Window > Devices and Simulators. Clique sur ton Apple TV puis « Pair », et tape le code affiché sur la TV.
-  4) Attends que l'Apple TV apparaisse sans erreur, puis quitte Xcode."
+  wait_user "Pairing (only once):
+  1) Apple TV and Mac on the same network.
+  2) On the Apple TV: Settings > Remotes and Devices > Remote App and Devices (stay on this screen).
+  3) In Xcode: Window menu > Devices and Simulators. Click your Apple TV, then \"Pair\", and type the code shown on the TV.
+  4) Wait until the Apple TV shows up without errors, then quit Xcode."
   TV="$(find_tv)"
 fi
-[ -z "$TV" ] && stop "aucune Apple TV jumelée trouvée. Vérifie le jumelage et relance le script."
+[ -z "$TV" ] && stop "no paired Apple TV found. Check the pairing and run the script again."
 DEVICE_ID="${TV%%|*}"; REST="${TV#*|}"; UDID="${REST%%|*}"; TV_NAME="${REST#*|}"
-echo "Apple TV : $TV_NAME"
+echo "Apple TV: $TV_NAME"
 
-# 6. Signature, installation et lancement par Xcode -----------------------------
-etape "6/6 Signature, installation et lancement (Xcode s'ouvre, ne touche à rien)"
+# 6. Signing, installing and launching with Xcode -------------------------------
+step "6/6 Signing, installing and launching (Xcode opens, don't touch anything)"
 DEST_ID="$(xcodebuild -project TizenTubeTV.xcodeproj -scheme TizenTube -showdestinations 2>/dev/null \
   | grep 'platform:tvOS,' | grep -v -i 'simulator\|placeholder\|Any tvOS' \
   | grep -Eo 'id:[^,}]+' | head -1 | cut -d: -f2 | tr -d ' ' || true)"
@@ -316,13 +317,13 @@ on run argv
 end run
 APPLESCRIPT
 )" || true
-echo "Xcode : $RESULT"
+echo "Xcode: $RESULT"
 case "$RESULT" in
   *running*|*succeeded*)
-    printf "\n\033[1;32mTizenTube est installé et lancé sur l'Apple TV.\033[0m\n"
-    echo "Il expirera dans 7 jours : relance alors ce script.";;
+    printf "\n\033[1;32mTizenTube is installed and running on the Apple TV.\033[0m\n"
+    echo "It will expire in 7 days: run this script again then.";;
   *)
-    printf '\033[1;33m%s\033[0m\n' "Si l'app ne s'est pas lancée : dans la fenêtre Xcode ouverte, choisis ton Apple TV en haut au centre, puis appuie sur ⌘R (ou le bouton ▶︎)."
-    echo "Si macOS demande d'autoriser le Terminal à contrôler Xcode, accepte puis relance le script."
-    echo "En cas d'erreur, envoie une capture de la fenêtre Xcode à Claude.";;
+    printf '\033[1;33m%s\033[0m\n' "If the app did not launch: in the open Xcode window, pick your Apple TV at the top center, then press ⌘R (or the ▶︎ button)."
+    echo "If macOS asks to allow Terminal to control Xcode, accept and run the script again."
+    echo "If there is an error, send a screenshot of the Xcode window to Claude.";;
 esac

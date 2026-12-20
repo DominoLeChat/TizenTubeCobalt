@@ -64,7 +64,7 @@ void ReportAudioRoute() {
                                                     port.portName ?: @"?"]];
     }
     NSString* text = [NSString
-        stringWithFormat:@"%@ · %.0f Hz · %ld canaux",
+        stringWithFormat:@"%@ · %.0f Hz · %ld channels",
                          outputs.count ? [outputs componentsJoinedByString:@", "]
                                        : @"?",
                          session.sampleRate,
@@ -187,8 +187,8 @@ class AacAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
       return;
     }
     TizenTubeDebugStats::ReportAudioPath(
-        std::string("compressé → AVSampleBufferAudioRenderer") +
-            (is_encrypted ? " (chiffré)" : ""),
+        std::string("compressed → AVSampleBufferAudioRenderer") +
+            (is_encrypted ? " (encrypted)" : ""),
         std::to_string(audio_stream_info.number_of_channels) + " ch, " +
             std::to_string(audio_stream_info.samples_per_second) + " Hz",
         "aac");
@@ -582,7 +582,7 @@ class Ac3AVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
     }
     // TizenTube debug overlay: Dolby is played as is, without the effects.
     TizenTubeDebugStats::ReportAudioPath(
-        "compressé → AVSampleBufferAudioRenderer (Dolby, sans effets)",
+        "compressed → AVSampleBufferAudioRenderer (Dolby, no effects)",
         std::to_string(audio_stream_info.number_of_channels) + " ch, " +
             std::to_string(audio_stream_info.samples_per_second) + " Hz",
         audio_stream_info.codec == kSbMediaAudioCodecAc3 ? "ac3" : "eac3");

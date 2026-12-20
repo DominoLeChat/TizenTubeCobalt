@@ -33,7 +33,7 @@ namespace blink {
 //  - CPU use of the app and of its busiest threads, core frequencies,
 //    temperature, memory.
 //
-// Shown and hidden with "Surimpression de débogage" in the player's settings
+// Shown and hidden with "Debug overlay" in the player's settings
 // panel (like YouTube's "Stats for nerds"); off at each launch. From the
 // remote inspector: window.__ttcDebugOverlay.toggle() / .snapshot().
 //
@@ -220,14 +220,14 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     var request = requested.audio;
     var recent = request && Date.now() - request.time < 120000;
     var itag = report.audioItag || (recent ? request.itag : '');
-    var source = report.audioItag ? 'lecteur' : itag ? 'requêtes' : '';
+    var source = report.audioItag ? 'player' : itag ? 'requests' : '';
     var set = itag ? formatSetFor(itag, recent && request.itag === itag ?
                                             request.contentLength : 0) :
                      {list: formats, format: null};
     var format = set.format;
     if (!format) {
       format = findFormat('audio', ainfo ? ainfo.mime : nativeCodec || '', 0);
-      source = format ? 'supposé (même codec)' : source;
+      source = format ? 'guessed (same codec)' : source;
     }
     return {
       itag: itag || (format ? String(format.itag) : ''),
@@ -375,7 +375,7 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
   // ---------------------------------------------------------------------
   // Formatting.
   function fixed(value, decimals) {
-    return value.toFixed(decimals).replace('.', ',');
+    return value.toFixed(decimals);
   }
   // With a no-break space, so that wrap() keeps the unit with its number.
   function rate(bitsPerSecond) {
@@ -418,22 +418,22 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
 
   function signedDb(value) {
     return (value > 0 ? '+' : value < 0 ? '-' : '') +
-           String(Math.abs(Math.round(value * 10) / 10)).replace('.', ',') +
+           String(Math.abs(Math.round(value * 10) / 10)) +
            ' dB';
   }
   function hz(value) {
     return value >= 1000 ?
-        String(Math.round(value / 100) / 10).replace('.', ',') + ' kHz' :
+        String(Math.round(value / 100) / 10) + ' kHz' :
         Math.round(value) + ' Hz';
   }
   var EQ_LABELS = ['31', '62', '125', '250', '500', '1k', '2k', '4k', '8k',
                    '16k'];
-  var BASS_MODES = ['naturelles', 'dynamiques', 'psychoacoustiques'];
+  var BASS_MODES = ['natural', 'dynamic', 'psychoacoustic'];
   var CROSSFEED = ['', 'Meier', 'Chu Moy', 'bs2b'];
 
   // The native effect settings ("enabled=1 preamp=-1.0dB eq=[...]dB ...",
   // AudioEnhancerSettings::ToString()) in words, active effects only, in the
-  // menu's terms: e.g. treble=-18dB is "aigus recréés +3", which adds
+  // menu's terms: e.g. treble=-18dB is "treble restoration +3", which adds
   // regenerated treble 18 dB under the source band; agc=-100dB is "off".
   function describeEffects(text) {
     var v = {};
@@ -446,7 +446,7 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     }
     var on = [];
     var preamp = num(v.preamp);
-    if (preamp) on.push('préampli ' + signedDb(preamp));
+    if (preamp) on.push('preamp ' + signedDb(preamp));
     if (v.eq) {
       var bands = v.eq.replace(/[\[\]]|dB/g, '').split(',');
       var eq = [];
@@ -456,54 +456,54 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
           eq.push(EQ_LABELS[i] + (gain > 0 ? '+' : '-') + Math.abs(gain));
         }
       }
-      if (eq.length) on.push('égaliseur ' + eq.join(' '));
+      if (eq.length) on.push('equalizer ' + eq.join(' '));
     }
     m = /^mode(\d):([-+\d.]+)dB@([\d.]+)Hz/.exec(v.bass || '');
     if (m && num(m[2]) > 0) {
-      on.push('basses ' + (BASS_MODES[+m[1]] || m[1]) + ' ' +
-              signedDb(num(m[2])) + ' sous ' + hz(num(m[3])));
+      on.push('bass ' + (BASS_MODES[+m[1]] || m[1]) + ' ' +
+              signedDb(num(m[2])) + ' below ' + hz(num(m[3])));
     }
     m = /^([-+\d.]+)dB@([\d.]+)Hz/.exec(v.clarity || '');
     if (m && num(m[1]) > 0) {
-      on.push('clarté ' + signedDb(num(m[1])) + ' à ' + hz(num(m[2])));
+      on.push('clarity ' + signedDb(num(m[1])) + ' at ' + hz(num(m[2])));
     }
     m = /^([-+\d.]+)dB@([\d.]+)Hz/.exec(v.treble || '');
     if (m && num(m[1]) >= -40) {
       var level = Math.round((num(m[1]) + 27) / 3);
-      on.push('aigus recréés ' + (level >= 1 && level <= 6 ?
+      on.push('treble restoration ' + (level >= 1 && level <= 6 ?
                                       '+' + level :
                                       signedDb(num(m[1]))) +
-              ' au-dessus de ' + hz(num(m[2])));
+              ' above ' + hz(num(m[2])));
     }
     m = /^([-+\d.]+)dB:([\d.]+)/.exec(v.comp || '');
     if (m && num(m[2]) > 1) {
-      on.push('compresseur ' + signedDb(num(m[1])) + ', ' +
-              String(num(m[2])).replace('.', ',') + ':1');
+      on.push('compressor ' + signedDb(num(m[1])) + ', ' +
+              String(num(m[2])) + ':1');
     }
     m = /^([-+\d.]+)dB\(max\+([\d.]+)\)/.exec(v.agc || '');
     if (m && num(m[1]) >= -30) {
-      on.push('normalisation ' + Math.round(num(m[1])) + ' dBFS (max +' +
+      on.push('normalization ' + Math.round(num(m[1])) + ' dBFS (max +' +
               Math.round(num(m[2])) + ' dB)');
     }
-    if (num(v.width) > 0) on.push('stéréo élargie ' + signedDb(num(v.width)));
+    if (num(v.width) > 0) on.push('stereo width ' + signedDb(num(v.width)));
     var crossfeed = Math.round(num(v.crossfeed));
     if (crossfeed > 0) on.push('crossfeed ' + (CROSSFEED[crossfeed] || crossfeed));
-    var STRENGTH = ['', 'léger', 'moyen', 'fort'];
+    var STRENGTH = ['', 'light', 'medium', 'strong'];
     var upscaler = Math.round(num(v.upscaler));
-    if (upscaler > 0) on.push('upscaler IA ' + (STRENGTH[upscaler] || upscaler));
+    if (upscaler > 0) on.push('AI upscaler ' + (STRENGTH[upscaler] || upscaler));
     var sonic = Math.round(num(v.sonic));
     if (sonic > 0) on.push('Sonic (BBE) ' + (STRENGTH[sonic] || sonic));
     var exciter = Math.round(num(v.exciter));
     if (exciter > 0) on.push('Exciter (Aphex) ' + (STRENGTH[exciter] || exciter));
-    if (num(v.output)) on.push('sortie ' + signedDb(num(v.output)));
+    if (num(v.output)) on.push('output ' + signedDb(num(v.output)));
     return on;
   }
 
   var AUDIO_QUALITY = {
-    AUDIO_QUALITY_ULTRALOW: 'très basse',
-    AUDIO_QUALITY_LOW: 'basse',
-    AUDIO_QUALITY_MEDIUM: 'moyenne',
-    AUDIO_QUALITY_HIGH: 'haute'
+    AUDIO_QUALITY_ULTRALOW: 'ultra low',
+    AUDIO_QUALITY_LOW: 'low',
+    AUDIO_QUALITY_MEDIUM: 'medium',
+    AUDIO_QUALITY_HIGH: 'high'
   };
 
   function audioCodecName(mime) {
@@ -667,19 +667,19 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
   // audio clock, before the TV's own processing.
   function syncLine(nv, video) {
     if (nv.tunnel) {
-      return ['  Synchro image/son : gérée par le matériel (tunnel)'];
+      return ['  A/V sync: handled by the hardware (tunnel)'];
     }
     if (!(nv.syncFrames > 0)) {
-      return ['  Synchro image/son : ' +
-              (video.paused ? 'en pause' : 'non mesurée')];
+      return ['  A/V sync: ' +
+              (video.paused ? 'paused' : 'not measured')];
     }
     var average = nv.avOffsetMs;
     var worst = nv.avWorstMs;
     var sign = function(v) { return (v > 0 ? '+' : '') + fixed(v, 1); };
     var off = Math.max(Math.abs(average), Math.abs(worst) / 2);
-    return ['  Synchro image/son ' + sign(average) + ' ms (pire ' +
+    return ['  A/V sync ' + sign(average) + ' ms (worst ' +
             sign(worst) + ' ms' +
-            (nv.avLateFrames ? ', ' + nv.avLateFrames + ' images en retard' :
+            (nv.avLateFrames ? ', ' + nv.avLateFrames + ' late frames' :
                                '') + ')',
             off >= 40 ? BAD : off >= 16 || nv.avLateFrames > 0 ? WARN :
                               NORMAL];
@@ -691,25 +691,25 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     var aformat = played.format;
     if (aformat) {
       var what = [];
-      what.push('Flux itag ' + aformat.itag + ' ' +
+      what.push('Stream itag ' + aformat.itag + ' ' +
                 audioCodecName(aformat.mime));
       if (aformat.sampleRate) what.push(hz(aformat.sampleRate));
       if (aformat.channels) {
         what.push(aformat.channels === 1 ? 'mono' :
-                  aformat.channels === 2 ? 'stéréo' :
-                  aformat.channels + ' canaux');
+                  aformat.channels === 2 ? 'stereo' :
+                  aformat.channels + ' channels');
       }
       if (aformat.audioQuality) {
-        what.push('qualité ' + (AUDIO_QUALITY[aformat.audioQuality] ||
+        what.push('quality ' + (AUDIO_QUALITY[aformat.audioQuality] ||
                                 aformat.audioQuality.toLowerCase()));
       }
-      if (aformat.drc) what.push('volume stable (DRC)');
+      if (aformat.drc) what.push('stable volume (DRC)');
       if (aformat.trackName) what.push(aformat.trackName);
       lines.push(['  ' + what.join(' · ') +
                   (played.source ? ' [' + played.source + ']' : ''),
-                  /supposé/.test(played.source) ? WARN : NORMAL]);
+                  /guessed/.test(played.source) ? WARN : NORMAL]);
     } else if (played.sabr) {
-      lines.push(['  Flux : inconnu (YouTube en SABR, lecteur muet)', WARN]);
+      lines.push(['  Stream: unknown (YouTube on SABR, player silent)', WARN]);
     }
 
     // Bitrates: real (compressed packets decoded), announced, file average,
@@ -717,21 +717,21 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     var real = typeof na.encodedKbps === 'number' ? na.encodedKbps * 1000 : 0;
     var parts = [];
     if (real) {
-      parts.push('Débit réel ' + rate(real) +
+      parts.push('Real bitrate ' + rate(real) +
                  (typeof na.encodedAvgKbps === 'number' &&
                           na.encodedSeconds >= 5 ?
-                      ' (moy. ' + rate(na.encodedAvgKbps * 1000) + ' sur ' +
+                      ' (avg ' + rate(na.encodedAvgKbps * 1000) + ' over ' +
                           na.encodedSeconds + ' s)' : ''));
     } else {
-      parts.push('Débit ' + rate(mediaBitrate(ainfo)));
+      parts.push('Bitrate ' + rate(mediaBitrate(ainfo)));
     }
-    if (aformat && aformat.bitrate) parts.push('annoncé ' + rate(aformat.bitrate));
+    if (aformat && aformat.bitrate) parts.push('announced ' + rate(aformat.bitrate));
     var request = played.request;
     var fileRate = request && request.contentLength && request.duration ?
         request.contentLength * 8 / request.duration :
         aformat && aformat.contentLength && aformat.durationMs ?
         aformat.contentLength * 8000 / aformat.durationMs : 0;
-    if (fileRate) parts.push('fichier ' + rate(fileRate));
+    if (fileRate) parts.push('file ' + rate(fileRate));
     if (ainfo || aformat || real) {
       var shown = real || (aformat && aformat.bitrate) || 0;
       lines.push(['  ' + parts.join(' · '),
@@ -751,17 +751,17 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
       }
       var best = offered[0];
       var notBest = aformat && best.bitrate > aformat.bitrate * 1.2;
-      lines.push(['  Proposés ' + items.join(' · '),
+      lines.push(['  Offered ' + items.join(' · '),
                   notBest ? WARN : NORMAL]);
       if (notBest) {
-        lines.push(['  YouTube ne joue pas son meilleur flux (itag ' +
+        lines.push(['  YouTube is not playing its best stream (itag ' +
                     best.itag + ', ' + rate(best.bitrate) + ')', WARN]);
       }
     }
 
     if (na.codecDetail) {
       lines.push(['  Codec ' + na.codecDetail,
-                  /HE-AAC|bande (4|6|8|12) kHz/.test(na.codecDetail) ? WARN :
+                  /HE-AAC|band (4|6|8|12) kHz/.test(na.codecDetail) ? WARN :
                                                                       NORMAL]);
     }
     // The highest of the last 5 measurements: quiet passages have little
@@ -779,14 +779,14 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
       var khz = function(value) {
         return value > 0 ? fixed(value / 1000, 1) + ' kHz' : '—';
       };
-      lines.push(['  Bande passante ' + khz(bandwidth.inHz) +
+      lines.push(['  Bandwidth ' + khz(bandwidth.inHz) +
                   (bandwidth.outHz > 0 ?
-                       ' → après effets ' + khz(bandwidth.outHz) : ''),
+                       ' → after effects ' + khz(bandwidth.outHz) : ''),
                   bandwidth.inHz > 0 && bandwidth.inHz < 15000 ? WARN :
                                                                   NORMAL]);
     }
     if (na.output) {
-      lines.push(['  Sortie ' + na.output,
+      lines.push(['  Output ' + na.output,
                   /Bluetooth/.test(na.output) ? WARN : NORMAL]);
     }
   }
@@ -796,8 +796,8 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     var n = nativeStats() || {};
     var lines = [];
     var cores = n.cpu && n.cpu.cores;
-    lines.push(['TizenTube · débogage' + (n.abi ? ' · ' + n.abi : '') +
-                (cores ? ' · ' + cores + ' cœurs' : ''), HEAD]);
+    lines.push(['TizenTube · debug' + (n.abi ? ' · ' + n.abi : '') +
+                (cores ? ' · ' + cores + ' cores' : ''), HEAD]);
 
     // Video.
     var video = document.querySelector('video');
@@ -815,21 +815,21 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
       var vformat = vinfo && findFormat('video', vinfo.mime,
                                         video.videoHeight);
       var vcodec = vinfo ? codecOf(vinfo.mime) : nv.codec || '?';
-      lines.push(['VIDÉO  ' + vcodec + ' ' +
+      lines.push(['VIDEO  ' + vcodec + ' ' +
                   video.videoWidth + '×' + video.videoHeight +
-                  (fps ? ' · ' + Math.round(fps) + ' i/s' : '') +
+                  (fps ? ' · ' + Math.round(fps) + ' fps' : '') +
                   (vformat ? ' · itag ' + vformat.itag +
                    (vformat.quality ? ' ' + vformat.quality : '') : ''),
                   HEAD]);
       if (nv.decoder) {
-        lines.push(['  Décodeur ' + nv.decoder + ' (' +
-                    (nv.hardware ? 'matériel' : 'LOGICIEL') +
+        lines.push(['  Decoder ' + nv.decoder + ' (' +
+                    (nv.hardware ? 'hardware' : 'SOFTWARE') +
                     (nv.ndk ? ', NDK' : '') + ')',
                     nv.hardware ? NORMAL : WARN]);
       }
       if (nv.outputMode) {
-        lines.push(['  Sortie ' + nv.outputMode +
-                    (nv.tunnel ? ' · mode tunnel' : '')]);
+        lines.push(['  Output ' + nv.outputMode +
+                    (nv.tunnel ? ' · tunnel mode' : '')]);
       }
       var offeredV = offeredVideo(formats);
       if (offeredV.length > 1) {
@@ -851,49 +851,49 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
             better = offeredV[b];
           }
         }
-        lines.push(['  Proposés ' + vitems.join(' · '),
+        lines.push(['  Offered ' + vitems.join(' · '),
                     better ? WARN : NORMAL]);
         if (better) {
-          lines.push(['  YouTube ne joue pas la meilleure définition (itag ' +
+          lines.push(['  YouTube is not playing the best resolution (itag ' +
                       better.itag + ', ' + (better.quality ||
                       better.height + 'p') + ')', WARN]);
         }
       }
       if (nv.cleanup) {
-        // "Nettoyage de l'image" (Apple TV): level, size, cost, or why not.
-        lines.push(['  Nettoyage ' + nv.cleanup,
+        // "Picture cleanup" (Apple TV): level, size, cost, or why not.
+        lines.push(['  Cleanup ' + nv.cleanup,
                     /bits/.test(nv.cleanup) ? OK :
-                    /lent|erreur|impossible|insuffisante/.test(nv.cleanup) ?
+                    /slow|error|failed|not enough/.test(nv.cleanup) ?
                         WARN : NORMAL]);
       }
       if (nv.upscale) {
-        // "Upscale vidéo" (Apple TV): what it does, or why it doesn't.
+        // "Video upscale" (Apple TV): what it does, or why it doesn't.
         lines.push(['  Upscale ' + nv.upscale,
                     /→/.test(nv.upscale) ? OK : NORMAL]);
       }
       lines.push(syncLine(nv, video));
-      lines.push(['  Débit ' + rate(mediaBitrate(vinfo)) +
+      lines.push(['  Bitrate ' + rate(mediaBitrate(vinfo)) +
                   (vformat && vformat.bitrate ?
-                       ' (annoncé ' + rate(vformat.bitrate) + ')' : '') +
-                  ' · réseau ' + rate(networkBitrate(vinfo, now) +
+                       ' (announced ' + rate(vformat.bitrate) + ')' : '') +
+                  ' · network ' + rate(networkBitrate(vinfo, now) +
                                        networkBitrate(streams.audio, now))]);
       var percent = counts.total ? 100 * counts.dropped / counts.total : 0;
-      lines.push(['  Images perdues ' + counts.dropped + ' / ' +
-                  counts.total + ' (' + fixed(percent, 2) + ' %)' +
+      lines.push(['  Dropped frames ' + counts.dropped + ' / ' +
+                  counts.total + ' (' + fixed(percent, 2) + '%)' +
                   (droppedPerSecond > 0 ?
                        ' · +' + fixed(droppedPerSecond, 1) + '/s' : ''),
                   droppedPerSecond >= 1 ? BAD :
                   droppedPerSecond > 0 ? WARN : NORMAL]);
       var ahead = bufferAhead(video);
-      lines.push(['  Tampon ' + fixed(ahead, 1) + ' s' +
+      lines.push(['  Buffer ' + fixed(ahead, 1) + ' s' +
                   (video.playbackRate !== 1 ?
-                       ' · vitesse ' + video.playbackRate + '×' : '') +
-                  (video.paused ? ' · en pause' : ''),
+                       ' · speed ' + video.playbackRate + '×' : '') +
+                  (video.paused ? ' · paused' : ''),
                   !video.paused && ahead < 2 ? WARN : NORMAL]);
       last = {video: video, time: now, total: counts.total,
               dropped: counts.dropped};
     } else {
-      lines.push(['VIDÉO  aucune lecture en cours', HEAD]);
+      lines.push(['VIDEO  nothing playing', HEAD]);
       last = null;
     }
 
@@ -908,15 +908,15 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
                 (na.path ? ' · ' + na.path : '') +
                 (played.itag ? ' · itag ' + played.itag : ''), HEAD]);
     audioStreamLines(lines, na, ainfo, played, n.bandwidth);
-    if (na.decoder) lines.push(['  Décodeur ' + na.decoder]);
+    if (na.decoder) lines.push(['  Decoder ' + na.decoder]);
     if (passthrough) {
-      lines.push(['  Effets : sans effet, flux Dolby envoyé tel quel à ' +
-                  'l\'ampli/TV', WARN]);
+      lines.push(['  Effects: none, Dolby stream sent as is to the ' +
+                  'receiver/TV', WARN]);
     } else if (typeof na.effects === 'string' && na.effects) {
       var on = /enabled=1/.test(na.effects);
       var effects = describeEffects(na.effects);
-      var head = '  Effets ' + (on ? 'ACTIFS' : 'désactivés') + ' : ';
-      if (!effects.length) effects = ['aucun réglé'];
+      var head = '  Effects ' + (on ? 'ON' : 'off') + ': ';
+      if (!effects.length) effects = ['none set'];
       // Whole effects per line, so that none is cut in two.
       var text = head + effects[0];
       for (var e = 1; e < effects.length; e++) {
@@ -935,20 +935,20 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
       // builds only gave the output peak, at the -1 dBFS ceiling.
       var limiterPct = typeof na.limiterPct === 'number' ? na.limiterPct :
           /enabled=1/.test(na.effects || '') && na.peakOutDb >= -1.3 ? -1 : 0;
-      lines.push(['  Crête entrée ' + db(na.peakInDb) + ' → sortie ' +
-                  db(na.peakOutDb) + (limiterPct < 0 ? ' · limiteur actif' : ''),
+      lines.push(['  Peak in ' + db(na.peakInDb) + ' → out ' +
+                  db(na.peakOutDb) + (limiterPct < 0 ? ' · limiter active' : ''),
                   limiterPct < 0 ? WARN : NORMAL]);
       if (limiterPct > 0) {
-        lines.push(['  Limiteur ' + signedDb(na.limiterDb || 0) + ' au plus, ' +
+        lines.push(['  Limiter ' + signedDb(na.limiterDb || 0) + ' at most, ' +
                     (limiterPct < 1 ? '< 1' : fixed(limiterPct, 0)) +
-                    ' % du temps', limiterPct >= 10 ? WARN : NORMAL]);
+                    '% of the time', limiterPct >= 10 ? WARN : NORMAL]);
       }
-      lines.push(['  Coût effets ' + fixed(na.dspLoad || 0, 2) +
-                  ' % d\'un cœur (' + (na.dspUsPerBuffer || 0) +
-                  ' µs/tampon)']);
+      lines.push(['  Effects cost ' + fixed(na.dspLoad || 0, 2) +
+                  '% of a core (' + (na.dspUsPerBuffer || 0) +
+                  ' µs/buffer)']);
     }
     if (typeof na.underflows === 'number') {
-      lines.push(['  Coupures audio (sous-alimentation) : ' + na.underflows,
+      lines.push(['  Audio dropouts (underflows): ' + na.underflows,
                   na.underflows > 0 ? WARN : NORMAL]);
     }
 
@@ -956,8 +956,8 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     var cpu = n.cpu || {};
     if (typeof cpu.process === 'number') {
       var freqs = (cpu.freqMhz || []).filter(function(f) { return f > 0; });
-      lines.push(['CPU    appli ' + fixed(cpu.process, 0) + ' % (' +
-                  fixed(cpu.processOfOneCore, 0) + ' % d\'un cœur)' +
+      lines.push(['CPU    app ' + fixed(cpu.process, 0) + '% (' +
+                  fixed(cpu.processOfOneCore, 0) + '% of a core)' +
                   (freqs.length ? ' · ' + freqs.join('/') + ' MHz' : '') +
                   (cpu.tempC ? ' · ' + fixed(cpu.tempC, 0) + ' °C' : ''),
                   cpu.process >= 85 || cpu.tempC >= 80 ? BAD :
@@ -968,20 +968,20 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
         }).join(' · ') + ' (' + cpu.threadCount + ' threads)']);
       }
     } else if (!n.cpu) {
-      lines.push(['CPU    statistiques natives indisponibles', WARN]);
+      lines.push(['CPU    native statistics unavailable', WARN]);
     }
     var mem = n.memory || {};
     if (mem.rssMb) {
-      lines.push(['MÉM    appli ' + mem.rssMb + ' Mo' +
+      lines.push(['MEM    app ' + mem.rssMb + ' MB' +
                   (mem.availableMb >= 0 && mem.totalMb ?
-                       ' · libre ' + mem.availableMb + ' / ' + mem.totalMb +
-                       ' Mo' : ''),
+                       ' · free ' + mem.availableMb + ' / ' + mem.totalMb +
+                       ' MB' : ''),
                   mem.availableMb >= 0 && mem.availableMb < 300 ? WARN : HEAD]);
     }
     var heap = window.performance && window.performance.memory;
     if (heap && heap.usedJSHeapSize) {
-      lines.push(['  Tas JavaScript ' +
-                  Math.round(heap.usedJSHeapSize / 1048576) + ' Mo']);
+      lines.push(['  JavaScript heap ' +
+                  Math.round(heap.usedJSHeapSize / 1048576) + ' MB']);
     }
     return lines;
   }
@@ -991,7 +991,7 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     try {
       render(collect());
     } catch (e) {
-      render([['TizenTube débogage : ' + e, BAD]]);
+      render([['TizenTube debug: ' + e, BAD]]);
     }
   }
 
@@ -1015,11 +1015,24 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
   }
 
   // ---------------------------------------------------------------------
-  // Player shortcut: a "Surimpression de débogage" item in the player's
+  // Player shortcut: a "Debug overlay" item in the player's
   // settings panel (the popup with quality and speed), like YouTube's "Stats
   // for nerds". Picking it shows or hides the overlay and closes the panel.
   // Not stored: the overlay is off at each launch.
   var PLAYER_ITEM_ID = 'ttc-debug-player-item';
+
+  // The overlay itself is in English; the player menu item follows YouTube's
+  // interface language (English, or French when YouTube is in French).
+  function isFrench() {
+    try {
+      var hl = (window.yt && window.yt.config_ && window.yt.config_.HL) ||
+               (document.documentElement && document.documentElement.lang) ||
+               (window.navigator && window.navigator.language) || '';
+      return /^fr\b/i.test(String(hl));
+    } catch (e) {
+      return false;
+    }
+  }
   var TOGGLE_COMMAND = 'ttcDebugOverlayToggle';
 
   function addPlayerItem(command) {
@@ -1034,7 +1047,9 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
       return;
     }
     if (!list || !Array.isArray(list.items)) return;
-    var subtitle = {simpleText: timer ? 'Affichée' : 'Masquée'};
+    var french = isFrench();
+    var subtitle = {simpleText: timer ? (french ? 'Affichée' : 'Shown') :
+                                        (french ? 'Masquée' : 'Hidden')};
     for (var i = 0; i < list.items.length; i++) {
       // The app may reuse the same popup command: refresh, don't duplicate.
       if (list.items[i] && list.items[i].ttcDebugItem === PLAYER_ITEM_ID) {
@@ -1047,7 +1062,8 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     list.items.push({
       ttcDebugItem: PLAYER_ITEM_ID,
       compactLinkRenderer: {
-        title: {simpleText: 'Surimpression de débogage'},
+        title: {simpleText: french ? 'Surimpression de débogage' :
+                                     'Debug overlay'},
         subtitle: subtitle,
         icon: {iconType: 'INFO'},
         serviceEndpoint: endpoint
