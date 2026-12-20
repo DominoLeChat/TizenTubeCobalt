@@ -278,24 +278,13 @@ jobs:
           PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease }}
         run: |
           set -euo pipefail
-          # Release assets:
-          # - TizenTubeCobalt-vX.Y.Z.apk, the universal APK, which the in-app
-          #   updater of v2.3.0 and later downloads (ReleaseVersions.pickAsset);
-          # - two copies of it under the names that the updaters of v2.1.x
-          #   and earlier look for ("-arm.apk" for 32-bit, "-arm64.apk" for
-          #   64-bit), so that those versions update too. Set
-          #   LEGACY_UPDATER_ASSETS to false once nobody runs them any more.
-          LEGACY_UPDATER_ASSETS=true
+          # Release asset: TizenTubeCobalt-vX.Y.Z.apk, the universal APK
+          # (32 and 64-bit), which the in-app updater of v2.3.0 and later
+          # downloads (ReleaseVersions.pickAsset).
           files=()
           if [[ -f dist/universal.apk ]]; then
             mv dist/universal.apk "dist/TizenTubeCobalt-${TAG}.apk"
             files+=("dist/TizenTubeCobalt-${TAG}.apk#TizenTubeCobalt-${TAG}.apk (32 and 64-bit)")
-            if [[ "${LEGACY_UPDATER_ASSETS}" == "true" ]]; then
-              for arch in arm arm64; do
-                cp "dist/TizenTubeCobalt-${TAG}.apk" "dist/TizenTubeCobalt-${TAG}-${arch}.apk"
-                files+=("dist/TizenTubeCobalt-${TAG}-${arch}.apk#TizenTubeCobalt-${TAG}-${arch}.apk (same APK, for updates from v2.1.x)")
-              done
-            fi
           else
             for f in dist/TizenTubeCobalt-armeabi-v7a.apk dist/TizenTubeCobalt-arm64-v8a.apk; do
               [[ -f "${f}" ]] || continue

@@ -60,8 +60,6 @@ It is built on [Cobalt](https://cobalt.dev), the lightweight HTML5 runtime that 
 2. Install it with a file manager, the *Downloader* app or ADB.
 3. That's it. New versions are downloaded in the background while you watch, then offered with an **Install** button. Your settings are kept.
 
-> 💡 The `-arm.apk` and `-arm64.apk` files of a release are copies of the same APK, kept so that versions 2.1.x and earlier can update themselves.
-
 ## 🍏 Install on Apple TV
 
 Apple TV apps from outside the App Store must be signed with your Apple account. With a free account, the signature lasts 7 days and has to be renewed.
