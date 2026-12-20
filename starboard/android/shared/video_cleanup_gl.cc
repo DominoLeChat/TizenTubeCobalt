@@ -68,32 +68,43 @@ std::string CrashMarkerPath() {
   return std::string(path.data()) + "/tizentube_cleanup_running";
 }
 
-void SetCrashMarker(bool running) {
+// |stage| is what the cleanup is doing (shown after a crash, to tell where
+// it happened); nullptr removes the marker.
+void SetCrashMarker(const char* stage) {
   const std::string path = CrashMarkerPath();
   if (path.empty()) {
     return;
   }
-  if (running) {
-    const int fd = open(path.c_str(), O_CREAT | O_WRONLY | O_TRUNC, 0600);
-    if (fd >= 0) {
-      close(fd);
-    }
-  } else {
+  if (!stage) {
     unlink(path.c_str());
+    return;
+  }
+  const int fd = open(path.c_str(), O_CREAT | O_WRONLY | O_TRUNC, 0600);
+  if (fd >= 0) {
+    const ssize_t written = write(fd, stage, strlen(stage));
+    (void)written;
+    close(fd);
   }
 }
 
-// Checked once per app run.
-bool CrashedLastTime() {
-  static const bool crashed = [] {
+// The stage the app closed in last time, or empty. Read once per app run.
+const std::string& CrashedLastTime() {
+  static const std::string stage = [] {
     const std::string path = CrashMarkerPath();
     if (path.empty() || access(path.c_str(), F_OK) != 0) {
-      return false;
+      return std::string();
+    }
+    char text[128] = {};
+    const int fd = open(path.c_str(), O_RDONLY);
+    if (fd >= 0) {
+      const ssize_t length = read(fd, text, sizeof(text) - 1);
+      (void)length;
+      close(fd);
     }
     unlink(path.c_str());
-    return true;
+    return std::string(text[0] ? text : "unknown");
   }();
-  return crashed;
+  return stage;
 }
 
 double NowMs() {
@@ -207,12 +218,12 @@ std::unique_ptr<VideoCleanupGl> VideoCleanupGl::Create(
     *error = "unknown video size";
     return nullptr;
   }
-  if (CrashedLastTime()) {
-    *error =
-        "off: the app closed while it was running last time "
-        "(restart the app to try again)";
+  if (!CrashedLastTime().empty()) {
+    *error = "off: the app closed while it was running last time, at \"" +
+             CrashedLastTime() + "\" (restart the app to try again)";
     return nullptr;
   }
+  SetCrashMarker("setup");
   std::unique_ptr<VideoCleanupGl> cleanup(
       new VideoCleanupGl(output_surface, width, height));
   cleanup->thread_ = std::thread(&VideoCleanupGl::Run, cleanup.get());
@@ -294,6 +305,7 @@ void VideoCleanupGl::Run() {
 
 bool VideoCleanupGl::Setup(JNIEnv* env, std::string* error) {
   Gl& gl = *gl_;
+  SetCrashMarker("setup: EGL");
   gl.display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
   if (gl.display == EGL_NO_DISPLAY || !eglInitialize(gl.display, nullptr,
                                                      nullptr)) {
@@ -363,6 +375,7 @@ bool VideoCleanupGl::Setup(JNIEnv* env, std::string* error) {
     return false;
   }
 
+  SetCrashMarker("setup: shaders");
   GLuint vertex = CompileShader(GL_VERTEX_SHADER,
                                 {kTizenTubeCleanupVertexShader}, error);
   if (!vertex) {
@@ -409,6 +422,7 @@ bool VideoCleanupGl::Setup(JNIEnv* env, std::string* error) {
 
   // The texture MediaCodec decodes into, wrapped in a SurfaceTexture (made
   // on this thread: it belongs to this context).
+  SetCrashMarker("setup: surface texture");
   glGenTextures(1, &gl.source_texture);
   glBindTexture(GL_TEXTURE_EXTERNAL_OES, gl.source_texture);
   glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -451,14 +465,12 @@ bool VideoCleanupGl::Setup(JNIEnv* env, std::string* error) {
   SB_LOG(INFO) << "TizenTube cleanup: OpenGL ES filter ready ("
                << reinterpret_cast<const char*>(glGetString(GL_RENDERER))
                << ")";
+  SetCrashMarker("waiting for the first frame");
   return true;
 }
 
 void VideoCleanupGl::Teardown(JNIEnv* env) {
-  if (marked_running_) {
-    SetCrashMarker(false);
-    marked_running_ = false;
-  }
+  SetCrashMarker("teardown");
   Gl& gl = *gl_;
   if (surface_texture_) {
     bridge_.RemoveOnFrameAvailableListener(env, surface_texture_);
@@ -494,6 +506,7 @@ void VideoCleanupGl::Teardown(JNIEnv* env) {
     ANativeWindow_release(gl.window);
   }
   gl_.reset();
+  SetCrashMarker(nullptr);
 }
 
 bool VideoCleanupGl::PrepareTextures(int width, int height) {
@@ -552,7 +565,29 @@ void VideoCleanupGl::Report(const std::string& status) {
 
 void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
   Gl& gl = *gl_;
-  VideoSurfaceTextureBridge::UpdateTexImage(env, surface_texture_);
+  // The first frames note each step, to tell where a crash happened.
+  const bool traced = traced_frames_ < 3;
+  if (traced) {
+    traced_frames_++;
+  }
+  auto stage = [&](const char* name) {
+    if (traced) {
+      SetCrashMarker(name);
+    }
+  };
+  stage("frame: update texture");
+  // One update per frame MediaCodec gave, so that each of its buffers is
+  // returned to it; the last one is drawn.
+  for (int i = 0; i < std::max(1, frames); ++i) {
+    if (!VideoSurfaceTextureBridge::TryUpdateTexImage(env, surface_texture_)) {
+      if (!update_failed_) {
+        update_failed_ = true;
+        Report("error: the decoded frame couldn't be read");
+      }
+      return;
+    }
+  }
+
   const std::array<float, 16> transform =
       VideoSurfaceTextureBridge::GetTransformMatrix(env, surface_texture_);
   const int64_t timestamp_ns =
@@ -580,6 +615,7 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
   int active_level = speed_.too_slow() || gl_failed_
                          ? 0
                          : std::min(3, speed_.active_level());
+  stage("frame: textures");
   if (active_level > 0 && !PrepareTextures(width, height)) {
     Report("not enough GPU memory for " + Size(width, height));
     active_level = 0;
@@ -589,10 +625,6 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
   glActiveTexture(GL_TEXTURE0);
   double elapsed_ms = 0;
   if (active_level > 0) {
-    if (!marked_running_) {
-      SetCrashMarker(true);
-      marked_running_ = true;
-    }
     const double start_ms = NowMs();
     const VideoArtifactParams luma =
         MakeVideoArtifactParams(active_level, height, false,
@@ -608,6 +640,7 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
     static constexpr float kLumaRadius[] = {0.f, 1.f, 2.f, 2.f};
     static constexpr float kChromaRadius[] = {0.f, 1.f, 1.f, 2.f};
     static constexpr float kDebandIterations[] = {0.f, 2.f, 3.f, 4.f};
+    stage("frame: convert");
     // 1. Decoded frame -> Y'CbCr.
     glBindFramebuffer(GL_FRAMEBUFFER, gl.ycc_target);
     glUseProgram(gl.convert);
@@ -615,6 +648,7 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
                        GL_FALSE, transform.data());
     glBindTexture(GL_TEXTURE_EXTERNAL_OES, gl.source_texture);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    stage("frame: smooth");
     // 2. Smoothing.
     glBindFramebuffer(GL_FRAMEBUFFER, gl.smoothed_target);
     glUseProgram(gl.smooth);
@@ -625,6 +659,7 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
                 kChromaRadius[active_level]);
     glBindTexture(GL_TEXTURE_2D, gl.ycc);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    stage("frame: deband");
     // 3. Deband, off screen.
     glBindFramebuffer(GL_FRAMEBUFFER, gl.output_target);
     glUseProgram(gl.deband);
@@ -634,6 +669,7 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
     glBindTexture(GL_TEXTURE_2D, gl.smoothed);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     // The filter's cost, without the wait for a free buffer of the screen.
+    stage("frame: finish");
     glFinish();
     elapsed_ms = NowMs() - start_ms;
     const GLenum gl_error = glGetError();
@@ -647,6 +683,7 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
       active_level = 0;
     }
   }
+  stage(active_level > 0 ? "frame: present" : "frame: copy");
   if (active_level > 0) {
     // 4. Into the video surface.
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -663,6 +700,7 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
     glDrawArrays(GL_TRIANGLES, 0, 3);
   }
 
+  stage("frame: swap");
   // Shown when MediaCodec would have shown it.
   if (timestamp_ns > 0) {
     gl.presentation_time(gl.display, gl.surface, timestamp_ns);
@@ -676,6 +714,7 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
     return;
   }
   swap_failed_ = false;
+  stage("running");
 
   if (active_level <= 0) {
     return;

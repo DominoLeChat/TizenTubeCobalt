@@ -928,7 +928,7 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
         lines.push(['  Cleanup ' + nv.cleanup,
                     /bits/.test(nv.cleanup) && !/lowered/.test(nv.cleanup) ?
                         OK :
-                    /slow|lowered|error|failed|not enough/.test(nv.cleanup) ?
+                    /slow|lowered|error|failed|closed|not enough/.test(nv.cleanup) ?
                         WARN : NORMAL]);
       }
       if (nv.upscale) {
