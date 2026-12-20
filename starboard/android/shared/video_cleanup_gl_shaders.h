@@ -102,6 +102,7 @@ void main() {
 // Texture reads are what the TV's GPU is slowest at: the window is 3x3 or
 // 5x5 (radius 1 or 2) per plane, set by the level.
 inline constexpr char kTizenTubeCleanupSmoothShader[] = R"GLSL(
+const int kMaxRadius = 2;
 uniform sampler2D u_ycc;
 // Luma: sigma_space, sigma_range, radius. Chroma: sigma_space, sigma_range,
 // sigma_guide (luma difference), radius. A range of 0 leaves the plane alone.
@@ -115,14 +116,16 @@ void main() {
   float y = center.x;
   vec2 uv = center.yz;
   if (u_luma.y > 0.0) {
-    int r = int(u_luma.z);
+    int r = clamp(int(u_luma.z), 0, kMaxRadius);
     float space = -0.5 / (u_luma.x * u_luma.x);
     float range = -0.5 / (u_luma.y * u_luma.y);
     float sum = center.x;
     float weights = 1.0;
-    for (int dy = -r; dy <= r; dy++) {
-      for (int dx = -r; dx <= r; dx++) {
-        if (dx == 0 && dy == 0) continue;
+    // Constant loop bounds: some TV GPU drivers mishandle loops bounded by
+    // a uniform. Taps outside the radius are skipped.
+    for (int dy = -kMaxRadius; dy <= kMaxRadius; dy++) {
+      for (int dx = -kMaxRadius; dx <= kMaxRadius; dx++) {
+        if ((dx == 0 && dy == 0) || abs(dx) > r || abs(dy) > r) continue;
         ivec2 q = clamp(c + ivec2(dx, dy), ivec2(0), size - 1);
         float v = texelFetch(u_ycc, q, 0).x * kToCode;
         float d = v - center.x;
@@ -134,16 +137,16 @@ void main() {
     y = sum / weights;
   }
   if (u_chroma.y > 0.0) {
-    int r = int(u_chroma.w);
+    int r = clamp(int(u_chroma.w), 0, kMaxRadius);
     float space = -0.5 / (u_chroma.x * u_chroma.x);
     float range = -0.5 / (u_chroma.y * u_chroma.y);
     float guide =
         u_chroma.z > 0.0 ? -0.5 / (u_chroma.z * u_chroma.z) : 0.0;
     vec2 sum = center.yz;
     float weights = 1.0;
-    for (int dy = -r; dy <= r; dy++) {
-      for (int dx = -r; dx <= r; dx++) {
-        if (dx == 0 && dy == 0) continue;
+    for (int dy = -kMaxRadius; dy <= kMaxRadius; dy++) {
+      for (int dx = -kMaxRadius; dx <= kMaxRadius; dx++) {
+        if ((dx == 0 && dy == 0) || abs(dx) > r || abs(dy) > r) continue;
         ivec2 q = clamp(c + 2 * ivec2(dx, dy), ivec2(0), size - 1);
         vec3 v = texelFetch(u_ycc, q, 0).xyz * kToCode;
         float d = max(abs(v.y - center.y), abs(v.z - center.z));
@@ -163,6 +166,7 @@ void main() {
 // Pass 2: deband, back to RGB, dithered 8-bit rounding. Luma and chroma
 // share the same random neighbors (each read serves both planes).
 inline constexpr char kTizenTubeCleanupDebandShader[] = R"GLSL(
+const int kMaxIterations = 4;
 uniform sampler2D u_smoothed;
 // Luma threshold, chroma threshold (code units), radius (pixels),
 // iterations (0 = off).
@@ -202,8 +206,10 @@ void main() {
   ivec2 c = ivec2(gl_FragCoord.xy);
   uvec2 seed = uvec2(c);
   vec3 value = ttc_fetch(c, size);
-  int iterations = int(u_deband.w);
-  for (int i = 1; i <= iterations; i++) {
+  int iterations = clamp(int(u_deband.w), 0, kMaxIterations);
+  // Constant loop bound (see the smoothing shader).
+  for (int i = 1; i <= kMaxIterations; i++) {
+    if (i > iterations) break;
     float radius = u_deband.z * float(i) / float(iterations);
     uint salt = uint(2 * i);
     float angle = ttc_random(seed, salt) * 6.2831853;
@@ -221,8 +227,9 @@ void main() {
         max(max(ttc_chroma_diff(a, value), ttc_chroma_diff(b, value)),
             max(ttc_chroma_diff(e, value), ttc_chroma_diff(f, value)));
     // Soft: full effect well under the threshold, none above it.
-    float t_y = clamp(2.0 - 2.0 * worst_y / u_deband.x, 0.0, 1.0);
-    float t_uv = clamp(2.0 - 2.0 * worst_uv / u_deband.y, 0.0, 1.0);
+    float t_y = clamp(2.0 - 2.0 * worst_y / max(u_deband.x, 1e-3), 0.0, 1.0);
+    float t_uv =
+        clamp(2.0 - 2.0 * worst_uv / max(u_deband.y, 1e-3), 0.0, 1.0);
     value += (average - value) * vec3(t_y, t_uv, t_uv);
   }
   vec3 rgb = clamp(ttc_to_rgb(value / kToCode), 0.0, 1.0) * 255.0;

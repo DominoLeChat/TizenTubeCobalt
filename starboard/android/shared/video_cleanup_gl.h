@@ -108,6 +108,8 @@ class VideoCleanupGl final : public VideoSurfaceTextureBridge::Host {
   VideoCleanupSpeed speed_;
   std::string last_status_;
   bool swap_failed_ = false;
+  bool gl_failed_ = false;
+  bool marked_running_ = false;
 
   std::thread thread_;
 };
