@@ -61,6 +61,10 @@ class VideoSurfaceTextureBridge {
 
   static void UpdateTexImage(JNIEnv* env,
                              const jni_zero::JavaRef<jobject>& surface_texture);
+  // As UpdateTexImage(), but a Java exception is caught: false then.
+  static bool TryUpdateTexImage(
+      JNIEnv* env,
+      const jni_zero::JavaRef<jobject>& surface_texture);
   // Timestamp of the texture's current frame, in nanoseconds.
   static int64_t GetTimestampNs(
       JNIEnv* env,

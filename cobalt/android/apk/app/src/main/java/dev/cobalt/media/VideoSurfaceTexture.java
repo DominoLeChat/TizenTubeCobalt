@@ -79,6 +79,19 @@ public class VideoSurfaceTexture extends SurfaceTexture {
     super.updateTexImage();
   }
 
+  // For the picture cleanup's thread: a Java exception here would abort the
+  // app from native code, so it is caught and reported as false.
+  @CalledByNative
+  public boolean tryUpdateTexImage() {
+    try {
+      super.updateTexImage();
+      return true;
+    } catch (RuntimeException e) {
+      android.util.Log.w("TizenTube", "Picture cleanup: updateTexImage failed", e);
+      return false;
+    }
+  }
+
   // The frame's timestamp, in nanoseconds: the render time MediaCodec was
   // given in releaseOutputBuffer().
   @CalledByNative
