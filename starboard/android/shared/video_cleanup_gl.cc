@@ -21,8 +21,10 @@
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <initializer_list>
 
@@ -517,7 +519,10 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
   }
   // Still too slow at the lightest level: frames would be skipped (the
   // video would judder), so they are shown as decoded.
-  int active_level = speed_.too_slow() ? 0 : speed_.active_level();
+  // After an OpenGL error the cleanup stays off for this video.
+  int active_level = speed_.too_slow() || gl_failed_
+                         ? 0
+                         : std::min(3, speed_.active_level());
   if (active_level > 0 && !PrepareTextures(width, height)) {
     Report("not enough GPU memory for " + Size(width, height));
     active_level = 0;
@@ -570,6 +575,18 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
     // The filter's cost, without the wait for a free buffer of the screen.
     glFinish();
     elapsed_ms = NowMs() - start_ms;
+    const GLenum gl_error = glGetError();
+    if (gl_error != GL_NO_ERROR) {
+      gl_failed_ = true;
+      char code[16];
+      snprintf(code, sizeof(code), "0x%04x", gl_error);
+      SB_LOG(WARNING) << "TizenTube cleanup: OpenGL error " << code;
+      Report(std::string("stopped, OpenGL error ") + code +
+             ": picture shown as decoded");
+      active_level = 0;
+    }
+  }
+  if (active_level > 0) {
     // 4. Into the video surface.
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glUseProgram(gl.present);
