@@ -59,7 +59,8 @@ struct TTCArtifactParams {
   float sigma_guide;
   // Deband directions tried, 0 = deband off.
   int deband_iterations;
-  int padding1;
+  // Bilateral window radius (pixels of the plane): 1 = 3x3, 2 = 5x5.
+  int radius;
   int padding2;
 };
 
@@ -140,8 +141,9 @@ static inline void ttc_smooth_y(texture2d<float, access::read> source,
   const float range = -0.5f / (p.sigma_range * p.sigma_range);
   float sum = c;
   float weights = 1.0f;
-  for (int dy = -2; dy <= 2; dy++) {
-    for (int dx = -2; dx <= 2; dx++) {
+  const int r = p.radius;
+  for (int dy = -r; dy <= r; dy++) {
+    for (int dx = -r; dx <= r; dx++) {
       if (dx == 0 && dy == 0) continue;
       const float v =
           ttc_get(source, ttc_clamp_coord(center + int2(dx, dy), w, h),
@@ -195,8 +197,9 @@ static inline void ttc_smooth_uv(texture2d<float, access::read> source,
       p.sigma_guide > 0.0f ? -0.5f / (p.sigma_guide * p.sigma_guide) : 0.0f;
   float2 sum = c;
   float weights = 1.0f;
-  for (int dy = -2; dy <= 2; dy++) {
-    for (int dx = -2; dx <= 2; dx++) {
+  const int r = p.radius;
+  for (int dy = -r; dy <= r; dy++) {
+    for (int dx = -r; dx <= r; dx++) {
       if (dx == 0 && dy == 0) continue;
       const int2 q = ttc_clamp_coord(center + int2(dx, dy), w, h);
       const float2 v = ttc_get(source, q, p.to_code, float2(0.0f));

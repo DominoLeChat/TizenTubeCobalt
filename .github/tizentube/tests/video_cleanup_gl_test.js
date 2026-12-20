@@ -30,10 +30,8 @@ const sources = {
                     .replace('samplerExternalOES', 'sampler2D'),
   header: shader('TizenTubeCleanupHeader'),
   common: shader('TizenTubeCleanupCommon'),
-  convert: shader('TizenTubeCleanupConvertShader'),
   copy: shader('TizenTubeCleanupCopyShader'),
-  smooth: shader('TizenTubeCleanupSmoothShader'),
-  deband: shader('TizenTubeCleanupDebandShader'),
+  fused: shader('TizenTubeCleanupFusedShader'),
 };
 
 // At 1080p, as video_cleanup_gl.cc sets them from MakeVideoArtifactParams():
@@ -41,25 +39,24 @@ const sources = {
 // sigma_guide, radius], deband [luma threshold, chroma threshold, radius,
 // iterations].
 const LIGHT = {
-  luma: [1.5, 6, 1], chroma: [1.5, 12, 8, 1], deband: [6, 6, 12, 2],
+  luma: [1.5, 6, 1], chroma: [1.5, 12, 8, 1], deband: [6, 6, 12, 1],
 };
 const MEDIUM = {
-  luma: [1.5, 10, 2], chroma: [1.5, 24, 10, 1], deband: [8, 10, 16, 3],
+  luma: [1.5, 10, 1], chroma: [1.5, 24, 10, 1], deband: [8, 10, 16, 2],
 };
 const STRONG = {
-  luma: [1.5, 14, 2], chroma: [1.5, 40, 12, 2], deband: [12, 14, 20, 4],
+  luma: [1.5, 14, 2], chroma: [1.5, 40, 12, 2], deband: [12, 14, 20, 3],
 };
 const OFF = {
   luma: [1.5, 0, 1], chroma: [1.5, 0, 0, 1], deband: [8, 10, 2, 0],
 };
 
-// In the page: runs convert -> smooth -> deband (or copy) on an RGBA8 image.
+// In the page: runs the fused filter (or the copy) on an RGBA8 image.
 function runInPage({sources, width, height, pixels, params, copy}) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const gl = canvas.getContext('webgl2');
-  if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('no float');
   function program(fragment) {
     const p = gl.createProgram();
     for (const [type, text] of [[gl.VERTEX_SHADER, sources.vertex],
@@ -121,16 +118,11 @@ function runInPage({sources, width, height, pixels, params, copy}) {
     const p = program(sources.sourceHeader + sources.common + sources.copy);
     draw(p, source, {u_source: 0, u_transform: identity}, target(output));
   } else {
-    // RGBA16F, as on the device.
-    const ycc = texture(gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, null);
-    const smoothed = texture(gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, null);
-    draw(program(sources.sourceHeader + sources.common + sources.convert),
-         source, {u_source: 0, u_transform: identity}, target(ycc));
-    draw(program(sources.header + sources.common + sources.smooth), ycc,
-         {u_ycc: 0, u_luma: params.luma, u_chroma: params.chroma},
-         target(smoothed));
-    draw(program(sources.header + sources.common + sources.deband), smoothed,
-         {u_smoothed: 0, u_deband: params.deband},
+    // One pass, as on the device.
+    draw(program(sources.sourceHeader + sources.common + sources.fused),
+         source, {u_source: 0, u_transform: identity,
+                  u_texel: [1 / width, 1 / height], u_luma: params.luma,
+                  u_chroma: params.chroma, u_deband: params.deband},
          target(output));
   }
   const result = new Uint8Array(width * height * 4);
@@ -220,10 +212,12 @@ async function main() {
       const v = Math.round(120 + 3 * noise(x, y, 1));
       return [v, v, v];
     });
-    const output = await run(input, MEDIUM, false);
     const before = stdev(channel(input, 1));
-    const after = stdev(channel(output, 1));
-    assert.ok(after < before * 0.5, `stdev ${before} -> ${after}`);
+    // Medium (3x3 window) takes a good part out; Strong (5x5) more.
+    const medium = stdev(channel(await run(input, MEDIUM, false), 1));
+    assert.ok(medium < before * 0.7, `medium: stdev ${before} -> ${medium}`);
+    const strong = stdev(channel(await run(input, STRONG, false), 1));
+    assert.ok(strong < before * 0.5, `strong: stdev ${before} -> ${strong}`);
   });
 
   await test('color blotches are smoothed, colors stay put', async () => {
@@ -231,10 +225,12 @@ async function main() {
       const n = Math.round(6 * noise(x >> 2, y >> 2, 2));
       return [150 + n, 100, 80 - n];
     });
-    const output = await run(input, MEDIUM, false);
     const before = stdev(channel(input, 0));
+    const medium = stdev(channel(await run(input, MEDIUM, false), 0));
+    assert.ok(medium < before * 0.8, `medium: red stdev ${before} -> ${medium}`);
+    const output = await run(input, STRONG, false);
     const after = stdev(channel(output, 0));
-    assert.ok(after < before * 0.7, `red stdev ${before} -> ${after}`);
+    assert.ok(after < before * 0.7, `strong: red stdev ${before} -> ${after}`);
     const mean = (v) => v.reduce((a, b) => a + b, 0) / v.length;
     assert.ok(Math.abs(mean(channel(output, 0)) - mean(channel(input, 0))) < 1);
   });

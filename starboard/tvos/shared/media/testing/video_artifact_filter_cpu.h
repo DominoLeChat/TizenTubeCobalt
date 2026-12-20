@@ -61,7 +61,8 @@ inline metal_shim::TTCArtifactParams ToKernel(const VideoArtifactParams& p) {
   k.deband_radius = p.deband_radius;
   k.deband_iterations = p.deband_iterations;
   k.sigma_guide = p.sigma_guide;
-  k.padding1 = k.padding2 = 0;
+  k.radius = p.radius;
+  k.padding2 = 0;
   return k;
 }
 
