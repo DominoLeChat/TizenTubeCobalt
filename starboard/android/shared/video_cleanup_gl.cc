@@ -167,43 +167,13 @@ struct VideoCleanupGl::Gl {
   PresentationTimeFunction presentation_time = nullptr;
 
   GLuint source_texture = 0;
-  GLuint convert = 0;
   GLuint copy = 0;
-  GLuint smooth = 0;
-  GLuint deband = 0;
-  GLuint present = 0;
-
-  // Work textures (Y'CbCr, then smoothed) and their framebuffers.
-  GLenum work_format = 0;
-  GLenum work_type = 0;
-  int work_width = 0;
-  int work_height = 0;
-  GLuint ycc = 0;
-  GLuint smoothed = 0;
-  GLuint output = 0;
-  GLuint ycc_target = 0;
-  GLuint smoothed_target = 0;
-  GLuint output_target = 0;
+  GLuint fused = 0;
 
   // Size of the window's buffers.
   int window_width = 0;
   int window_height = 0;
 
-  void ReleaseTextures() {
-    for (GLuint* target : {&ycc_target, &smoothed_target, &output_target}) {
-      if (*target) {
-        glDeleteFramebuffers(1, target);
-        *target = 0;
-      }
-    }
-    for (GLuint* texture : {&ycc, &smoothed, &output}) {
-      if (*texture) {
-        glDeleteTextures(1, texture);
-        *texture = 0;
-      }
-    }
-    work_width = work_height = 0;
-  }
 };
 
 // static
@@ -362,32 +332,12 @@ bool VideoCleanupGl::Setup(JNIEnv* env, std::string* error) {
     return false;
   }
 
-  const char* extensions =
-      reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
-  // Half floats: whole code values stay exact, at half the memory traffic.
-  // Either extension makes RGBA16F renderable.
-  if (extensions && (strstr(extensions, "GL_EXT_color_buffer_float") ||
-                     strstr(extensions, "GL_EXT_color_buffer_half_float"))) {
-    gl.work_format = GL_RGBA16F;
-    gl.work_type = GL_HALF_FLOAT;
-  } else {
-    *error = "no float render targets on this GPU";
-    return false;
-  }
-
   SetCrashMarker("setup: shaders");
   GLuint vertex = CompileShader(GL_VERTEX_SHADER,
                                 {kTizenTubeCleanupVertexShader}, error);
   if (!vertex) {
     return false;
   }
-  gl.convert = LinkProgram(
-      vertex,
-      CompileShader(GL_FRAGMENT_SHADER,
-                    {kTizenTubeCleanupOesHeader, kTizenTubeCleanupCommon,
-                     kTizenTubeCleanupConvertShader},
-                    error),
-      error);
   gl.copy = LinkProgram(
       vertex,
       CompileShader(GL_FRAGMENT_SHADER,
@@ -395,28 +345,15 @@ bool VideoCleanupGl::Setup(JNIEnv* env, std::string* error) {
                      kTizenTubeCleanupCopyShader},
                     error),
       error);
-  gl.smooth = LinkProgram(
+  gl.fused = LinkProgram(
       vertex,
       CompileShader(GL_FRAGMENT_SHADER,
-                    {kTizenTubeCleanupHeader, kTizenTubeCleanupCommon,
-                     kTizenTubeCleanupSmoothShader},
-                    error),
-      error);
-  gl.deband = LinkProgram(
-      vertex,
-      CompileShader(GL_FRAGMENT_SHADER,
-                    {kTizenTubeCleanupHeader, kTizenTubeCleanupCommon,
-                     kTizenTubeCleanupDebandShader},
-                    error),
-      error);
-  gl.present = LinkProgram(
-      vertex,
-      CompileShader(GL_FRAGMENT_SHADER,
-                    {kTizenTubeCleanupHeader, kTizenTubeCleanupPresentShader},
+                    {kTizenTubeCleanupOesHeader, kTizenTubeCleanupCommon,
+                     kTizenTubeCleanupFusedShader},
                     error),
       error);
   glDeleteShader(vertex);
-  if (!gl.convert || !gl.copy || !gl.smooth || !gl.deband || !gl.present) {
+  if (!gl.copy || !gl.fused) {
     return false;
   }
 
@@ -446,16 +383,10 @@ bool VideoCleanupGl::Setup(JNIEnv* env, std::string* error) {
   bridge_.SetOnFrameAvailableListener(env, surface_texture_);
 
   // Each program reads texture unit 0.
-  for (GLuint program : {gl.convert, gl.copy}) {
+  for (GLuint program : {gl.copy, gl.fused}) {
     glUseProgram(program);
     glUniform1i(glGetUniformLocation(program, "u_source"), 0);
   }
-  glUseProgram(gl.smooth);
-  glUniform1i(glGetUniformLocation(gl.smooth, "u_ycc"), 0);
-  glUseProgram(gl.deband);
-  glUniform1i(glGetUniformLocation(gl.deband, "u_smoothed"), 0);
-  glUseProgram(gl.present);
-  glUniform1i(glGetUniformLocation(gl.present, "u_frame"), 0);
   glDisable(GL_BLEND);
   glDisable(GL_DEPTH_TEST);
   if (glGetError() != GL_NO_ERROR) {
@@ -478,9 +409,7 @@ void VideoCleanupGl::Teardown(JNIEnv* env) {
   if (gl.display != EGL_NO_DISPLAY && gl.context != EGL_NO_CONTEXT &&
       gl.surface != EGL_NO_SURFACE) {
     eglMakeCurrent(gl.display, gl.surface, gl.surface, gl.context);
-    gl.ReleaseTextures();
-    for (GLuint program :
-         {gl.convert, gl.copy, gl.smooth, gl.deband, gl.present}) {
+    for (GLuint program : {gl.copy, gl.fused}) {
       if (program) {
         glDeleteProgram(program);
       }
@@ -507,53 +436,6 @@ void VideoCleanupGl::Teardown(JNIEnv* env) {
   }
   gl_.reset();
   SetCrashMarker(nullptr);
-}
-
-bool VideoCleanupGl::PrepareTextures(int width, int height) {
-  Gl& gl = *gl_;
-  if (gl.ycc && gl.work_width == width && gl.work_height == height) {
-    return true;
-  }
-  gl.ReleaseTextures();
-  GLuint textures[3] = {};
-  GLuint targets[3] = {};
-  glGenTextures(3, textures);
-  glGenFramebuffers(3, targets);
-  bool complete = true;
-  for (int i = 0; i < 3; ++i) {
-    glBindTexture(GL_TEXTURE_2D, textures[i]);
-    // Y'CbCr and smoothed: half floats. Output: the 8-bit frame.
-    if (i < 2) {
-      glTexImage2D(GL_TEXTURE_2D, 0, gl.work_format, width, height, 0,
-                   GL_RGBA, gl.work_type, nullptr);
-    } else {
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA,
-                   GL_UNSIGNED_BYTE, nullptr);
-    }
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glBindFramebuffer(GL_FRAMEBUFFER, targets[i]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                           GL_TEXTURE_2D, textures[i], 0);
-    complete = complete && glCheckFramebufferStatus(GL_FRAMEBUFFER) ==
-                               GL_FRAMEBUFFER_COMPLETE;
-  }
-  gl.ycc = textures[0];
-  gl.smoothed = textures[1];
-  gl.output = textures[2];
-  gl.ycc_target = targets[0];
-  gl.smoothed_target = targets[1];
-  gl.output_target = targets[2];
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  if (!complete) {
-    gl.ReleaseTextures();
-    return false;
-  }
-  gl.work_width = width;
-  gl.work_height = height;
-  return true;
 }
 
 void VideoCleanupGl::Report(const std::string& status) {
@@ -612,17 +494,17 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
   // Never turned off for being slow (the user's choice): it stays at the
   // lightest level. After an OpenGL error it stays off for this video.
   int active_level = gl_failed_ ? 0 : std::min(3, speed_.active_level());
-  stage("frame: textures");
-  if (active_level > 0 && !PrepareTextures(width, height)) {
-    Report("not enough GPU memory for " + Size(width, height));
-    active_level = 0;
-  }
-
   glViewport(0, 0, width, height);
   glActiveTexture(GL_TEXTURE0);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glBindTexture(GL_TEXTURE_EXTERNAL_OES, gl.source_texture);
+  // The cost is measured on one frame out of kTimedEvery only: waiting for
+  // the GPU (glFinish) stops the CPU and GPU from working at the same time.
+  constexpr int kTimedEvery = 6;
+  frames_since_timed_ += std::max(1, frames);
+  const bool timed = active_level > 0 && ++draws_ % kTimedEvery == 0;
   double elapsed_ms = 0;
   if (active_level > 0) {
-    const double start_ms = NowMs();
     const VideoArtifactParams luma =
         MakeVideoArtifactParams(active_level, height, false,
                                 VideoArtifactDepth::kEightBit,
@@ -631,44 +513,37 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
         MakeVideoArtifactParams(active_level, height, true,
                                 VideoArtifactDepth::kEightBit,
                                 VideoArtifactDepth::kEightBit);
-    // Texture reads cost the most on TV GPUs: smaller windows and fewer
-    // deband directions at the lighter levels.
+    // Texture reads cost the most on TV GPUs: a 3x3 window at Light and
+    // Medium, 5x5 at Strong; fewer deband directions at the lighter levels.
     //                                    Light Medium Strong
-    static constexpr float kLumaRadius[] = {0.f, 1.f, 2.f, 2.f};
+    static constexpr float kLumaRadius[] = {0.f, 1.f, 1.f, 2.f};
     static constexpr float kChromaRadius[] = {0.f, 1.f, 1.f, 2.f};
-    static constexpr float kDebandIterations[] = {0.f, 2.f, 3.f, 4.f};
-    stage("frame: convert");
-    // 1. Decoded frame -> Y'CbCr.
-    glBindFramebuffer(GL_FRAMEBUFFER, gl.ycc_target);
-    glUseProgram(gl.convert);
-    glUniformMatrix4fv(glGetUniformLocation(gl.convert, "u_transform"), 1,
+    static constexpr float kDebandIterations[] = {0.f, 1.f, 2.f, 3.f};
+    if (timed) {
+      glFinish();
+    }
+    const double start_ms = NowMs();
+    stage("frame: filter");
+    // One pass, decoder texture -> video surface.
+    glUseProgram(gl.fused);
+    glUniformMatrix4fv(glGetUniformLocation(gl.fused, "u_transform"), 1,
                        GL_FALSE, transform.data());
-    glBindTexture(GL_TEXTURE_EXTERNAL_OES, gl.source_texture);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    stage("frame: smooth");
-    // 2. Smoothing.
-    glBindFramebuffer(GL_FRAMEBUFFER, gl.smoothed_target);
-    glUseProgram(gl.smooth);
-    glUniform3f(glGetUniformLocation(gl.smooth, "u_luma"), luma.sigma_space,
+    glUniform2f(glGetUniformLocation(gl.fused, "u_texel"), 1.f / width,
+                1.f / height);
+    glUniform3f(glGetUniformLocation(gl.fused, "u_luma"), luma.sigma_space,
                 luma.sigma_range, kLumaRadius[active_level]);
-    glUniform4f(glGetUniformLocation(gl.smooth, "u_chroma"),
+    glUniform4f(glGetUniformLocation(gl.fused, "u_chroma"),
                 chroma.sigma_space, chroma.sigma_range, chroma.sigma_guide,
                 kChromaRadius[active_level]);
-    glBindTexture(GL_TEXTURE_2D, gl.ycc);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    stage("frame: deband");
-    // 3. Deband, off screen.
-    glBindFramebuffer(GL_FRAMEBUFFER, gl.output_target);
-    glUseProgram(gl.deband);
-    glUniform4f(glGetUniformLocation(gl.deband, "u_deband"),
+    glUniform4f(glGetUniformLocation(gl.fused, "u_deband"),
                 luma.deband_threshold, chroma.deband_threshold,
                 luma.deband_radius, kDebandIterations[active_level]);
-    glBindTexture(GL_TEXTURE_2D, gl.smoothed);
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    // The filter's cost, without the wait for a free buffer of the screen.
-    stage("frame: finish");
-    glFinish();
-    elapsed_ms = NowMs() - start_ms;
+    if (timed) {
+      stage("frame: finish");
+      glFinish();
+      elapsed_ms = NowMs() - start_ms;
+    }
     const GLenum gl_error = glGetError();
     if (gl_error != GL_NO_ERROR) {
       gl_failed_ = true;
@@ -680,20 +555,12 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
       active_level = 0;
     }
   }
-  stage(active_level > 0 ? "frame: present" : "frame: copy");
-  if (active_level > 0) {
-    // 4. Into the video surface.
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glUseProgram(gl.present);
-    glBindTexture(GL_TEXTURE_2D, gl.output);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-  } else {
-    // Off, or too slow: the frame as decoded.
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  if (active_level <= 0) {
+    stage("frame: copy");
+    // Off, or after an error: the frame as decoded.
     glUseProgram(gl.copy);
     glUniformMatrix4fv(glGetUniformLocation(gl.copy, "u_transform"), 1,
                        GL_FALSE, transform.data());
-    glBindTexture(GL_TEXTURE_EXTERNAL_OES, gl.source_texture);
     glDrawArrays(GL_TRIANGLES, 0, 3);
   }
 
@@ -713,11 +580,14 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
   swap_failed_ = false;
   stage("running");
 
-  if (active_level <= 0) {
+  if (active_level <= 0 || !timed) {
     return;
   }
+  // The frames since the last measured one, for the frame rate.
+  const int counted = frames_since_timed_;
+  frames_since_timed_ = 0;
   std::string change =
-      speed_.OnFrame(elapsed_ms, 0, timestamp_ns / 1000, frames);
+      speed_.OnFrame(elapsed_ms, 0, timestamp_ns / 1000, counted);
   if (!change.empty()) {
     SB_LOG(INFO) << "TizenTube cleanup: " << change;
     Report(change);

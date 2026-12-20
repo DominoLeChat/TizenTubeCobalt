@@ -84,7 +84,6 @@ class VideoCleanupGl final : public VideoSurfaceTextureBridge::Host {
   // |frames|: frames the decoder gave since the last call (the texture
   // only keeps the latest).
   void DrawFrame(JNIEnv* env, int frames);
-  bool PrepareTextures(int width, int height);
   void Report(const std::string& status);
 
   const VideoSurfaceTextureBridge bridge_;
@@ -111,6 +110,9 @@ class VideoCleanupGl final : public VideoSurfaceTextureBridge::Host {
   bool gl_failed_ = false;
   bool update_failed_ = false;
   int traced_frames_ = 0;
+  // Frames drawn, and frames given since the last measured one.
+  int64_t draws_ = 0;
+  int frames_since_timed_ = 0;
 
   std::thread thread_;
 };

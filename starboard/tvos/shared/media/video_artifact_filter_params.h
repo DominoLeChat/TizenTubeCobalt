@@ -31,7 +31,8 @@ struct VideoArtifactParams {
   float deband_radius;
   float sigma_guide;
   int deband_iterations;
-  int padding1;
+  // Bilateral window radius: 1 = 3x3, 2 = 5x5.
+  int radius;
   int padding2;
 };
 static_assert(sizeof(VideoArtifactParams) == 48, "matches the Metal struct");
@@ -63,6 +64,12 @@ inline VideoArtifactParams MakeVideoArtifactParams(int level,
   static constexpr float kLumaThreshold[] = {0.f, 1.5f, 2.f, 3.f};
   static constexpr float kChromaThreshold[] = {0.f, 1.5f, 2.5f, 3.5f};
   static constexpr float kRadius[] = {0.f, 12.f, 16.f, 20.f};
+  // Cost: texture reads dominate. Light and Medium use a 3x3 window
+  // (9 reads instead of 25) and fewer deband directions; Strong keeps the
+  // 5x5 window on luma. Chroma, at half resolution, stays 3x3 (it covers
+  // 6x6 luma pixels).
+  static constexpr int kLumaWindow[] = {0, 1, 1, 2};
+  static constexpr int kIterations[] = {0, 2, 3, 4};
   level = std::clamp(level, 0, 3);
   const float scale = std::clamp(video_height / 1080.f, 0.25f, 2.f);
 
@@ -88,7 +95,8 @@ inline VideoArtifactParams MakeVideoArtifactParams(int level,
   p.deband_threshold =
       (chroma ? kChromaThreshold : kLumaThreshold)[level] * 4.f;
   p.deband_radius = std::max(2.f, kRadius[level] * plane_scale);
-  p.deband_iterations = level == 0 ? 0 : 4;
+  p.deband_iterations = kIterations[level];
+  p.radius = chroma ? (level == 0 ? 0 : 1) : kLumaWindow[level];
   return p;
 }
 

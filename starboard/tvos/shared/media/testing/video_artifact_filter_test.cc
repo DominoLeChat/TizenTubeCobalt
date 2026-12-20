@@ -69,6 +69,8 @@ TEST(VideoArtifactFilterTest, ParamsMatchTheKernelLayout) {
             offsetof(metal_shim::TTCArtifactParams, sigma_guide));
   EXPECT_EQ(offsetof(VideoArtifactParams, deband_iterations),
             offsetof(metal_shim::TTCArtifactParams, deband_iterations));
+  EXPECT_EQ(offsetof(VideoArtifactParams, radius),
+            offsetof(metal_shim::TTCArtifactParams, radius));
 }
 
 TEST(VideoArtifactFilterTest, FlatPictureIsUnchanged) {
@@ -225,6 +227,19 @@ TEST(VideoArtifactFilterTest, DistancesFollowTheResolution) {
             0);
   EXPECT_EQ(MakeVideoArtifactParams(9, 1080, false, k8, k8).sigma_range,
             MakeVideoArtifactParams(3, 1080, false, k8, k8).sigma_range);
+}
+
+// Cost: 3x3 windows except Strong's luma (5x5); fewer deband directions at
+// the lighter levels.
+TEST(VideoArtifactFilterTest, LighterLevelsReadFewerPixels) {
+  EXPECT_EQ(MakeVideoArtifactParams(1, 1080, false, k8, k8).radius, 1);
+  EXPECT_EQ(MakeVideoArtifactParams(2, 1080, false, k8, k8).radius, 1);
+  EXPECT_EQ(MakeVideoArtifactParams(3, 1080, false, k8, k8).radius, 2);
+  EXPECT_EQ(MakeVideoArtifactParams(3, 1080, true, k8, k8).radius, 1);
+  EXPECT_EQ(MakeVideoArtifactParams(1, 1080, false, k8, k8).deband_iterations,
+            2);
+  EXPECT_EQ(MakeVideoArtifactParams(3, 1080, false, k8, k8).deband_iterations,
+            4);
 }
 
 }  // namespace
