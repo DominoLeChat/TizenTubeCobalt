@@ -40,6 +40,9 @@ function run(storedConfig, platform, hl) {
     localStorage: storage,
     _yttv: { app },
     h5vcc: { tizentube: bridge },
+    navigator: { userAgent: appleTv ?
+        'Mozilla/5.0 (iPhone; CPU OS 26_2 like Mac OS X) Cobalt/27' :
+        'Mozilla/5.0 (Linux aarch64; Android 14) Cobalt/27' },
   };
   const context = {
     window, JSON: { parse: JSON.parse, stringify: JSON.stringify },
@@ -78,21 +81,22 @@ function title(item) {
       item.compactLinkRenderer && item.compactLinkRenderer.title.simpleText;
 }
 
-// Apple TV, fresh install: medium, sent at start; a change is sent once.
+// Apple TV, fresh install: off (since 2.6.5), sent at start; a change is
+// sent once.
 {
   const page = run(null, 'tvos');
-  assert.deepStrictEqual(page.cleanup, [2]);
+  assert.deepStrictEqual(page.cleanup, [0]);
   const config = JSON.parse(page.storage['ytaf-configuration']);
-  assert.strictEqual(config.ttcVideoCleanup, 2);
+  assert.strictEqual(config.ttcVideoCleanup, 0);
   config.ttcVideoCleanup = '3';  // the userscript may store strings
   page.storage['ytaf-configuration'] = JSON.stringify(config);
   page.tick();
   page.tick();
-  assert.deepStrictEqual(page.cleanup, [2, 3]);
+  assert.deepStrictEqual(page.cleanup, [0, 3]);
   config.ttcVideoCleanup = 0;
   page.storage['ytaf-configuration'] = JSON.stringify(config);
   page.tick();
-  assert.deepStrictEqual(page.cleanup, [2, 3, 0]);
+  assert.deepStrictEqual(page.cleanup, [0, 3, 0]);
 }
 
 // An existing configuration keeps its other settings and gets the level.
@@ -101,7 +105,7 @@ function title(item) {
                      ttcAudioBassDb: 6 }, 'tvos');
   const config = JSON.parse(page.storage['ytaf-configuration']);
   assert.strictEqual(config.ttcAudioBassDb, 6);
-  assert.strictEqual(config.ttcVideoCleanup, 2);
+  assert.strictEqual(config.ttcVideoCleanup, 0);
 }
 
 // Settings page and player popup: the entry, with its 4 levels, in English
@@ -110,7 +114,8 @@ for (const [hl, cleanupTitle, audioTitle, light] of [
     [undefined, 'Picture cleanup', 'Sound enhancement', 'Light'],
     ['en-GB', 'Picture cleanup', 'Sound enhancement', 'Light'],
     ['fr', "Nettoyage de l'image", 'Amélioration du son', 'Léger']]) {
-  const page = run({ ttcAudioDefaultsVersion: 4, ttcVideoCleanup: 1 },
+  const page = run({ ttcAudioDefaultsVersion: 4, ttcVideoCleanup: 1,
+                     ttcVideoCleanupOffReset: true },
                    hl === 'fr' ? 'android' : 'tvos', hl);
   const category = settingsPage(page)[0].settingCategoryCollectionRenderer;
   const entry = category.items.find((i) => title(i) === cleanupTitle);
@@ -133,10 +138,10 @@ for (const [hl, cleanupTitle, audioTitle, light] of [
   assert.strictEqual(again.filter((i) => title(i) === cleanupTitle).length, 1);
 }
 
-// Android TV 2.6 and later: the level is sent.
+// Android TV 2.6 and later: the level is sent (off by default since 2.6.5).
 {
   const page = run(null, 'android');
-  assert.deepStrictEqual(page.cleanup, [2]);
+  assert.deepStrictEqual(page.cleanup, [0]);
 }
 
 // Android TV before 2.6: nothing sent, no entry, no shortcut.
@@ -149,3 +154,24 @@ for (const [hl, cleanupTitle, audioTitle, light] of [
 }
 
 console.log('video_cleanup_script_test: OK');
+
+// 2.6.5: off by default, and turned off once for everyone who had it on,
+// on Android TV and Apple TV; a later choice is kept.
+{
+  const fresh = run(null, 'android');
+  assert.deepStrictEqual(fresh.cleanup, [0]);
+  const updated = run({ttcVideoCleanup: 2, ttcAudioDefaultsVersion: 4},
+                      'android');
+  assert.deepStrictEqual(updated.cleanup, [0]);
+  const config = JSON.parse(updated.storage['ytaf-configuration']);
+  assert.strictEqual(config.ttcVideoCleanup, 0);
+  config.ttcVideoCleanup = 2;
+  const later = run(config, 'android');
+  assert.deepStrictEqual(later.cleanup, [2]);
+  const tv = run({ttcVideoCleanup: 3, ttcAudioDefaultsVersion: 4}, 'tvos');
+  assert.deepStrictEqual(tv.cleanup, [0]);
+  const tvLater = run({ttcVideoCleanup: 3, ttcAudioDefaultsVersion: 4,
+                       ttcVideoCleanupOffReset: true}, 'tvos');
+  assert.deepStrictEqual(tvLater.cleanup, [3]);
+}
+console.log('video_cleanup_script_test: off by default OK');

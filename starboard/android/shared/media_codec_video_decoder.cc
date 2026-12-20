@@ -823,8 +823,12 @@ void MediaCodecVideoDecoder::MaybeStartVideoCleanup(
     TizenTubeDebugStats::ReportVideoCleanup(why_not);
     return;
   }
+  // A new local reference: the (env, jobject) constructor would adopt the
+  // cleanup's global reference as a local one, and deleting it later
+  // aborts the app ("Attempt to delete global reference as local JNI
+  // reference", seen on Android 14).
   *j_output_surface = jni_zero::ScopedJavaLocalRef<jobject>(
-      env, video_cleanup_->input_surface().obj());
+      env, video_cleanup_->input_surface());
 }
 
 Result<void> MediaCodecVideoDecoder::InitializeCodec(

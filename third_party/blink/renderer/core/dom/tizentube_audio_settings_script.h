@@ -121,9 +121,10 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     ttcAudioExciter: 0,
     // Home screen recommendations (tizentube_launcher_script.h).
     ttcLauncherRecommendations: true,
-    // "Picture cleanup" (Apple TV): compression artifact removal,
-    // 0 off, 1 light, 2 medium, 3 strong.
-    ttcVideoCleanup: 2
+    // "Picture cleanup": compression artifact removal,
+    // 0 off, 1 light, 2 medium, 3 strong. Off by default since 2.6.5
+    // (it crashed on Android 14 and lags above 1080p30 on Apple TV).
+    ttcVideoCleanup: 0
   };
   for (var band = 0; band < EQ_HZ.length; band++) DEFAULTS[eqKey(band)] = 0;
   // Configurations older than this are reset once to the defaults above.
@@ -239,6 +240,13 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     }
     if (version < DEFAULTS_VERSION) {
       config.ttcAudioDefaultsVersion = DEFAULTS_VERSION;
+      changed = true;
+    }
+    // Turned off once for everyone at the update to 2.6.5; a later choice
+    // is kept.
+    if (!config.ttcVideoCleanupOffReset) {
+      config.ttcVideoCleanup = 0;
+      config.ttcVideoCleanupOffReset = true;
       changed = true;
     }
     if (changed) {
