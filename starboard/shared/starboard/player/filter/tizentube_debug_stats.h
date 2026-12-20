@@ -83,6 +83,12 @@ class TizenTubeDebugStats {
   static void ReportVideoFrameRelease(int64_t ideal_release_ns,
                                       int64_t actual_release_ns);
 
+  // Apple TV: picture and sound follow one shared clock, and a frame is
+  // shown at its timestamp if it reaches the display in time. |lead_us| is
+  // how long before its timestamp a frame was handed to the display (< 0:
+  // too late, shown late or dropped). Only call when IsEnabled().
+  static void ReportVideoFrameLead(int64_t lead_us);
+
   // The PCM audio sink ran out of audio while playing (a dropout).
   static void ReportAudioUnderflow();
 
@@ -95,6 +101,9 @@ class TizenTubeDebugStats {
   static void ReportAudioCodecDetail(const std::string& detail);
   // Where the sound goes, e.g. "HDMI (LG TV), 48000 Hz, 2 channels".
   static void ReportAudioOutput(const std::string& output);
+  // Delay added by the audio effects (AI upscaler) that the player makes up
+  // for, so that sound and picture stay in sync. 0 when there is none.
+  static void ReportAudioLatencyCompensation(int64_t latency_us);
   // Decoded PCM (interleaved float), before (|after_effects| false) or after
   // the audio effects: measures its bandwidth, the highest frequency that
   // has content (a lossy codec cuts above it). Only call when IsEnabled().

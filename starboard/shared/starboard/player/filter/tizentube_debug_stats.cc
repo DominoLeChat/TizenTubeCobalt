@@ -54,6 +54,7 @@ struct State {
   std::string video_cleanup;
   std::string audio_codec_detail;
   std::string audio_output;
+  int64_t audio_latency_us = 0;
 
   // Compressed audio given to the decoder: since the last ToJson(), and
   // since the overlay was shown (or the playback started).
@@ -76,6 +77,10 @@ struct State {
   int64_t av_sum_us = 0;
   int64_t av_worst_us = 0;
   int64_t av_late_frames = 0;
+  // Frames handed to a display that keeps them on the audio clock (tvOS).
+  int64_t lead_frames = 0;
+  int64_t lead_min_us = 0;
+  int64_t lead_late_frames = 0;
 
   // Since the start of the process. Atomic: reported from the audio sink's
   // real-time callback, which must never wait for |mutex|.
@@ -459,6 +464,13 @@ void TizenTubeDebugStats::ReportAudioCodecDetail(const std::string& detail) {
 }
 
 // static
+void TizenTubeDebugStats::ReportAudioLatencyCompensation(int64_t latency_us) {
+  State& state = GetState();
+  std::lock_guard lock(state.mutex);
+  state.audio_latency_us = latency_us;
+}
+
+// static
 void TizenTubeDebugStats::ReportAudioOutput(const std::string& output) {
   State& state = GetState();
   std::lock_guard lock(state.mutex);
@@ -672,6 +684,19 @@ void TizenTubeDebugStats::ReportVideoFrameRelease(int64_t ideal_release_ns,
 }
 
 // static
+void TizenTubeDebugStats::ReportVideoFrameLead(int64_t lead_us) {
+  State& state = GetState();
+  std::lock_guard lock(state.mutex);
+  if (state.lead_frames == 0 || lead_us < state.lead_min_us) {
+    state.lead_min_us = lead_us;
+  }
+  ++state.lead_frames;
+  if (lead_us < 0) {
+    ++state.lead_late_frames;
+  }
+}
+
+// static
 void TizenTubeDebugStats::ReportAudioUnderflow() {
   GetState().underflows.fetch_add(1, std::memory_order_relaxed);
 }
@@ -774,6 +799,8 @@ std::string TizenTubeDebugStats::ToJson(const std::string& effects_settings) {
       AppendString(&out, state.audio_codec_detail);
       AppendKey(&out, "output", &audio_first);
       AppendString(&out, state.audio_output);
+      AppendKey(&out, "latencyMs", &audio_first);
+      AppendNumber(&out, state.audio_latency_us / 1000.0, 1);
       // Real bitrate of the compressed audio, in kb/s: over the last second
       // and since the overlay was shown.
       if (state.encoded_us > 0) {
@@ -867,6 +894,15 @@ std::string TizenTubeDebugStats::ToJson(const std::string& effects_settings) {
       }
       state.av_frames = state.av_sum_us = state.av_worst_us = 0;
       state.av_late_frames = 0;
+      if (state.lead_frames > 0) {
+        AppendKey(&out, "leadFrames", &video_first);
+        AppendNumber(&out, static_cast<double>(state.lead_frames), 0);
+        AppendKey(&out, "leadMinMs", &video_first);
+        AppendNumber(&out, static_cast<double>(state.lead_min_us) / 1000, 1);
+        AppendKey(&out, "leadLateFrames", &video_first);
+        AppendNumber(&out, static_cast<double>(state.lead_late_frames), 0);
+      }
+      state.lead_frames = state.lead_min_us = state.lead_late_frames = 0;
       out.append("}");
     }
   }

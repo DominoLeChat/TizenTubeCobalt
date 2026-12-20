@@ -168,6 +168,10 @@ class AudioRendererPcm : public AudioRenderer,
   // TizenTube audio enhancement (bass, clarity, treble restoration, stereo
   // width). Created with the resampler, at the sink's sample rate.
   std::unique_ptr<AudioEnhancer> audio_enhancer_;
+  // The effects' delay (AI upscaler), in microseconds: the media time is
+  // reported that much earlier, so that video stays in sync with the sound
+  // actually heard. Written by the decoder side, read by GetCurrentMediaTime().
+  std::atomic<int64_t> effects_latency_us_{0};
   // Last settings logged by the audio enhancer, to log changes once.
   std::optional<AudioEnhancerSettings> logged_enhancer_settings_;
   std::optional<int> decoder_sample_rate_;

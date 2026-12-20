@@ -78,6 +78,12 @@ inline void RunCpuFilter(CpuFrame& in, CpuFrame& out, int level,
       MakeVideoArtifactParams(level, height, true, in_depth, out_depth));
   Plane smooth_y(in.y.width, in.y.height, 1);
   Plane smooth_uv(in.uv.width, in.uv.height, 2);
+  Plane guide(in.uv.width, in.uv.height, 1);
+  for (int y = 0; y < in.uv.height; y++) {
+    for (int x = 0; x < in.uv.width; x++) {
+      ttc_guide(&in.y, &guide, chroma, uint2(uint(x), uint(y)));
+    }
+  }
   for (int y = 0; y < in.y.height; y++) {
     for (int x = 0; x < in.y.width; x++) {
       ttc_smooth_luma(&in.y, &smooth_y, luma, uint2(uint(x), uint(y)));
@@ -85,7 +91,7 @@ inline void RunCpuFilter(CpuFrame& in, CpuFrame& out, int level,
   }
   for (int y = 0; y < in.uv.height; y++) {
     for (int x = 0; x < in.uv.width; x++) {
-      ttc_smooth_chroma(&in.uv, &smooth_uv, &in.y, chroma, uint2(uint(x), uint(y)));
+      ttc_smooth_chroma(&in.uv, &smooth_uv, &guide, chroma, uint2(uint(x), uint(y)));
     }
   }
   for (int y = 0; y < in.y.height; y++) {

@@ -21,6 +21,7 @@
 
 #include "base/apple/foundation_util.h"
 #import "starboard/tvos/shared/defines.h"
+#include "starboard/shared/starboard/player/filter/tizentube_debug_stats.h"
 #include "starboard/tvos/shared/media/avutil/utils.h"
 #import "starboard/tvos/shared/media/player_manager.h"
 #import "starboard/tvos/shared/starboard_application.h"
@@ -597,6 +598,10 @@ void AVSBVideoRenderer::EnqueueSampleBuffers() {
                      << " frames in backlog, total dropped frames: "
                      << total_dropped_frames_;
         total_dropped_frames_++;
+      }
+      if (!seeking_ && TizenTubeDebugStats::IsEnabled()) {
+        TizenTubeDebugStats::ReportVideoFrameLead(
+            sample_buffer->presentation_timestamp() - media_time);
       }
       [display_layer_ enqueueSampleBuffer:sample_buffer->cm_sample_buffer()];
       video_sample_buffers_.pop();

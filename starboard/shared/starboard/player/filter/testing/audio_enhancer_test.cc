@@ -270,6 +270,8 @@ TEST(AudioEnhancerTest, UpscalerDelaysAndKeepsLowFrequencies) {
     error = std::max(error, std::fabs(output[2 * i] - input[2 * (i - 1024)]));
   }
   EXPECT_LT(error, 1e-3f);
+  // The delay is reported, so that the player can play the sound earlier.
+  EXPECT_EQ(enhancer.latency_frames(), 1024);
   // Switched off with the rest of the chain: back to bit-exact.
   AudioEnhancerSettings off = settings;
   off.enabled = false;
@@ -278,6 +280,7 @@ TEST(AudioEnhancerTest, UpscalerDelaysAndKeepsLowFrequencies) {
   RunEnhancer(&enhancer, &after, 2, off);
   EXPECT_TRUE(std::equal(expected.begin() + 2 * kSampleRate, expected.end(),
                          after.begin() + 2 * kSampleRate));
+  EXPECT_EQ(enhancer.latency_frames(), 0);
 }
 
 TEST(AudioEnhancerTest, WidthBoostsTheSideSignal) {

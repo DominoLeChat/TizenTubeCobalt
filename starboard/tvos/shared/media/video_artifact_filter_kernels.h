@@ -175,7 +175,7 @@ static inline float ttc_luma_at(texture2d<float, access::read> luma, int2 q,
 // pixels and few bits); neighbors are averaged when their color is close
 // AND their brightness is close, so colors follow the luma's edges.
 static inline void ttc_smooth_uv(texture2d<float, access::read> source,
-                                 texture2d<float, access::read> luma,
+                                 texture2d<float, access::read> guide,
                                  texture2d<float, access::write> smoothed,
                                  constant TTCArtifactParams& p, uint2 gid) {
   const int w = int(source.get_width());
@@ -187,10 +187,10 @@ static inline void ttc_smooth_uv(texture2d<float, access::read> source,
     ttc_put(smoothed, gid, c);
     return;
   }
-  const float lc = ttc_luma_at(luma, center, p.to_code);
+  const float lc = ttc_get(guide, center, 1.0f, 0.0f);
   const float space = -0.5f / (p.sigma_space * p.sigma_space);
   const float range = -0.5f / (p.sigma_range * p.sigma_range);
-  const float guide =
+  const float guide_range =
       p.sigma_guide > 0.0f ? -0.5f / (p.sigma_guide * p.sigma_guide) : 0.0f;
   float2 sum = c;
   float weights = 1.0f;
@@ -200,9 +200,9 @@ static inline void ttc_smooth_uv(texture2d<float, access::read> source,
       const int2 q = ttc_clamp_coord(center + int2(dx, dy), w, h);
       const float2 v = ttc_get(source, q, p.to_code, float2(0.0f));
       const float d = ttc_diff(v, c);
-      const float l = ttc_luma_at(luma, q, p.to_code) - lc;
+      const float l = ttc_get(guide, q, 1.0f, 0.0f) - lc;
       const float weight = exp(float(dx * dx + dy * dy) * space +
-                               d * d * range + l * l * guide);
+                               d * d * range + l * l * guide_range);
       sum += v * weight;
       weights += weight;
     }
@@ -261,13 +261,24 @@ kernel void ttc_smooth_luma(
   ttc_smooth_y(source, smoothed, p, gid);
 }
 
+// The luma at chroma resolution (code units), read by ttc_smooth_chroma:
+// computed once, instead of 4 luma reads for each of its 25 taps.
+kernel void ttc_guide(
+    texture2d<float, access::read> luma [[texture(0)]],
+    texture2d<float, access::write> guide [[texture(1)]],
+    constant TTCArtifactParams& p [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]) {
+  if (gid.x >= guide.get_width() || gid.y >= guide.get_height()) return;
+  ttc_put(guide, gid, ttc_luma_at(luma, int2(gid), p.to_code));
+}
+
 kernel void ttc_smooth_chroma(
     texture2d<float, access::read> source [[texture(0)]],
     texture2d<float, access::write> smoothed [[texture(1)]],
-    texture2d<float, access::read> luma [[texture(2)]],
+    texture2d<float, access::read> guide [[texture(2)]],
     constant TTCArtifactParams& p [[buffer(0)]],
     uint2 gid [[thread_position_in_grid]]) {
-  ttc_smooth_uv(source, luma, smoothed, p, gid);
+  ttc_smooth_uv(source, guide, smoothed, p, gid);
 }
 
 kernel void ttc_deband_luma(
