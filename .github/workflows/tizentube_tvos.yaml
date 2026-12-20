@@ -356,3 +356,11 @@ jobs:
             exit 0
           fi
           gh release upload "${TAG}" dist/TizenTube-Cobalt-tvOS.ipa --clobber --repo "${GITHUB_REPOSITORY}"
+
+  altstore:
+    name: Update the AltStore source
+    needs: publish
+    if: always() && needs.publish.result == 'success'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/tizentube_altstore.yaml
