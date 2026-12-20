@@ -1,23 +1,23 @@
 #!/bin/bash
-# Compile TizenTube pour Apple TV sur ton Mac (au lieu d'attendre GitHub).
+# Builds TizenTube for Apple TV on your Mac (instead of waiting for GitHub).
 #
-#   bash compiler-sur-mac.sh
+#   bash build-on-mac.sh
 #
-# Mets ce script sur le SSD externe : tout est téléchargé et compilé à côté
-# (environ 100 Go). La première fois, compte quelques heures de
-# téléchargement, puis une nuit de compilation. Le Mac doit rester branché ;
-# il ne se mettra pas en veille pendant le script.
+# Put this script on an external SSD: everything is downloaded and built next
+# to it (about 100 GB). The first time, expect a few hours of downloading, then
+# a night of compiling. Keep the Mac plugged in; it won't go to sleep while the
+# script runs.
 #
-# Si tu l'arrêtes (Ctrl+C) ou si une erreur survient, relance-le : il reprend
-# où il en était. À la fin, lance installer-apple-tv.sh (même dossier) : il
-# trouvera l'app tout seul.
+# If you stop it (Ctrl+C) or an error occurs, run it again: it picks up where
+# it left off. When it's done, run install-apple-tv.sh (same folder): it finds
+# the app by itself.
 set -euo pipefail
 
 BRANCH="${TT_BRANCH:-main}"
 REPO_URL="https://github.com/DominoLeChat/TizenTubeCobalt.git"
 PLATFORM="tvos-arm64-device"
 BUILD_TYPE="${TT_BUILD_TYPE:-qa}"
-# Le Mac n'a que 8 Go de mémoire : peu de compilations en parallèle.
+# The Mac has only 8 GB of memory: few compile jobs in parallel.
 JOBS="${TT_JOBS:-4}"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -26,21 +26,21 @@ SRC="$ROOT/src"
 OUT_REL="out/${PLATFORM}_${BUILD_TYPE}"
 DEPOT_TOOLS_REF=4a978d8f1f3567d5bd729aec018bfc345a14e1cd
 
-etape() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
-stop() { printf '\n\033[1;31mProblème : %s\033[0m\n' "$*"; exit 1; }
+step() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
+stop() { printf '\n\033[1;31mProblem: %s\033[0m\n' "$*"; exit 1; }
 
-etape "1/5 Vérifications"
-xcodebuild -version >/dev/null 2>&1 || stop "Xcode n'est pas prêt. Lance d'abord installer-apple-tv.sh ou lancer-test-vp9.sh une fois."
+step "1/5 Checks"
+xcodebuild -version >/dev/null 2>&1 || stop "Xcode is not ready. Run install-apple-tv.sh once first."
 xcodebuild -version | head -1
 free_gb=$(( $(df -k "$HERE" | awk 'NR==2{print $4}') / 1024 / 1024 ))
-echo "Espace libre ici : ${free_gb} Go"
+echo "Free space here: ${free_gb} GB"
 if [ ! -d "$SRC/out" ] && [ "$free_gb" -lt 110 ]; then
-  stop "il faut environ 110 Go libres sur ce disque (mets ce script sur le SSD externe)."
+  stop "about 110 GB of free space is needed on this disk (put this script on an external SSD)."
 fi
 mkdir -p "$ROOT"
 cd "$ROOT"
 
-etape "2/5 Outils Chromium (depot_tools)"
+step "2/5 Chromium tools (depot_tools)"
 export DEPOT_TOOLS_UPDATE=0 DEPOT_TOOLS_REPORT_BUILD=0 \
   DEPOT_TOOLS_COLLECT_METRICS=0 DEPOT_TOOLS_METRICS=0
 if [ ! -d depot_tools ]; then
@@ -52,10 +52,10 @@ export PATH="$ROOT/depot_tools:$PATH"
 source depot_tools/bootstrap_python3 && bootstrap_python3
 build_telemetry opt-out >/dev/null 2>&1 || true
 
-etape "3/5 Téléchargement des sources (long la première fois)"
+step "3/5 Downloading the sources (long the first time)"
 SHA="$(git ls-remote "$REPO_URL" "refs/heads/$BRANCH" | cut -f1)"
-[ -n "$SHA" ] || stop "branche $BRANCH introuvable."
-echo "Version : $BRANCH ($SHA)"
+[ -n "$SHA" ] || stop "branch $BRANCH not found."
+echo "Version: $BRANCH ($SHA)"
 if [ ! -f .gclient ]; then
   gclient config --name=src "$REPO_URL"
   echo "target_os = ['ios']" >> .gclient
@@ -65,10 +65,10 @@ if [ "$(cat .synced_sha 2>/dev/null || true)" != "$SHA" ]; then
   caffeinate -ims gclient runhooks
   echo "$SHA" > .synced_sha
 else
-  echo "Sources déjà à jour."
+  echo "Sources already up to date."
 fi
 
-etape "4/5 Configuration"
+step "4/5 Configuration"
 mkdir -p "$SRC/$OUT_REL"
 ARGS_TMP="$(mktemp)"
 {
@@ -98,29 +98,29 @@ else
 fi
 (cd "$SRC" && buildtools/mac/gn gen "$OUT_REL")
 
-etape "5/5 Compilation (plusieurs heures la première fois ; Ctrl+C puis relance = reprise)"
-LOG="$ROOT/compilation.log"
+step "5/5 Building (several hours the first time; Ctrl+C then run again = resume)"
+LOG="$ROOT/build.log"
 set +e
 caffeinate -ims "$SRC/third_party/ninja/ninja" -C "$SRC/$OUT_REL" -j "$JOBS" cobalt 2>&1 | tee "$LOG"
 rc=${PIPESTATUS[0]}
 set -e
 if [ "$rc" -ne 0 ]; then
-  echo "----- erreurs -----"
+  echo "----- errors -----"
   grep -E 'error:|FAILED:' "$LOG" | head -20 || true
-  stop "la compilation a échoué. Envoie à Claude une capture des lignes ci-dessus (ou le fichier $LOG)."
+  stop "the build failed. Send a screenshot of the lines above (or the file $LOG) to Claude."
 fi
 
 APP="$(find "$SRC/$OUT_REL" -maxdepth 1 -name '*.app' -type d | head -1)"
-[ -n "$APP" ] || stop "app introuvable dans $SRC/$OUT_REL."
+[ -n "$APP" ] || stop "app not found in $SRC/$OUT_REL."
 mkdir -p "$HERE/tizentube-tvos"
 rm -rf "$HERE/tizentube-tvos/cobalt.app"
 ditto "$APP" "$HERE/tizentube-tvos/cobalt.app"
-# IPA non signé pour ATVLoadly / Sideloadly (qui le signent avec ton compte).
+# Unsigned IPA for ATVLoadly / Sideloadly (which sign it with your account).
 IPA_TMP="$(mktemp -d)"
 mkdir -p "$IPA_TMP/Payload"
 ditto "$HERE/tizentube-tvos/cobalt.app" "$IPA_TMP/Payload/$(basename "$APP")"
 rm -f "$HERE/TizenTube-Cobalt-tvOS.ipa"
 (cd "$IPA_TMP" && zip -qry -X "$HERE/TizenTube-Cobalt-tvOS.ipa" Payload)
 rm -rf "$IPA_TMP"
-echo "IPA : $HERE/TizenTube-Cobalt-tvOS.ipa"
-printf "\n\033[1;32mTizenTube est compilé. Lance maintenant : bash installer-apple-tv.sh\033[0m\n"
+echo "IPA: $HERE/TizenTube-Cobalt-tvOS.ipa"
+printf "\n\033[1;32mTizenTube is built. Now run: bash install-apple-tv.sh\033[0m\n"

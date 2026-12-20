@@ -562,17 +562,17 @@ std::string TizenTubeDebugStats::DescribeOpusToc(uint8_t toc) {
   // RFC 6716 3.1: configurations 0-11 SILK, 12-15 hybrid, 16-31 CELT.
   static const char* const kBandwidths[] = {"4 kHz", "6 kHz", "8 kHz",
                                             "12 kHz", "20 kHz"};
-  static const char* const kFrameMs[] = {"2,5", "5", "10", "20", "40", "60"};
+  static const char* const kFrameMs[] = {"2.5", "5", "10", "20", "40", "60"};
   const int config = toc >> 3;
   const char* mode;
   int bandwidth;
   int frame;  // Index in kFrameMs.
   if (config < 12) {
-    mode = "SILK (voix)";
+    mode = "SILK (voice)";
     bandwidth = config / 4;
     frame = 2 + config % 4;
   } else if (config < 16) {
-    mode = "hybride";
+    mode = "hybrid";
     bandwidth = 3 + (config - 12) / 2;
     frame = 2 + config % 2;
   } else {
@@ -582,12 +582,12 @@ std::string TizenTubeDebugStats::DescribeOpusToc(uint8_t toc) {
     frame = config % 4;
   }
   std::string text = mode;
-  text += ", bande ";
+  text += ", band ";
   text += kBandwidths[bandwidth];
-  text += ", trames de ";
+  text += ", ";
   text += kFrameMs[frame];
-  text += " ms";
-  text += (toc & 0x4) ? ", stéréo" : ", mono";
+  text += " ms frames";
+  text += (toc & 0x4) ? ", stereo" : ", mono";
   return text;
 }
 

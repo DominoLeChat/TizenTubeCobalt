@@ -88,7 +88,7 @@ When a new version is out, a notice shows for a few seconds in the top right cor
 
 ### From a Mac with Xcode
 
-`.github/tizentube/tvos/compiler-sur-mac.sh` builds the app (several hours on an M1) and `.github/tizentube/tvos/installer-apple-tv.sh` signs it and installs it on the Apple TV.
+`.github/tizentube/tvos/build-on-mac.sh` builds the app (several hours on an M1) and `.github/tizentube/tvos/install-apple-tv.sh` signs it and installs it on the Apple TV.
 
 **Good to know:** tvOS does not allow JIT compilers in third-party apps, so the interface is a little slower than on Android TV and the first launch takes longer.
 

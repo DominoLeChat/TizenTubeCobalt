@@ -144,7 +144,7 @@ AudioRendererPassthrough::AudioRendererPassthrough(
       std::to_string(audio_stream_info_.number_of_channels) + " ch, " +
           std::to_string(audio_stream_info_.samples_per_second) + " Hz",
       GetMediaAudioCodecName(audio_stream_info_.codec));
-  TizenTubeDebugStats::ReportAudioDecoder("aucun (flux transmis tel quel)");
+  TizenTubeDebugStats::ReportAudioDecoder("none (stream passed through as is)");
 }
 
 AudioRendererPassthrough::~AudioRendererPassthrough() {

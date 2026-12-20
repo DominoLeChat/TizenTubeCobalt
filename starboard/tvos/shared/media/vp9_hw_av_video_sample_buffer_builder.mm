@@ -394,7 +394,7 @@ void Vp9HwAVVideoSampleBufferBuilder::OnFrameDecoded(
 
   const CMTime presentation_time =
       CMTimeMake(input_buffer->timestamp() + media_time_offset_, 1000000);
-  // "Nettoyage de l'image" (compression artifacts), then "Upscale vidéo":
+  // "Picture cleanup" (compression artifacts), then "Video upscale":
   // each shows its copy instead of its input when it made one. The cleaned
   // frame keeps the decoder's format when the upscaler will take it, and
   // goes to 10 bits otherwise.

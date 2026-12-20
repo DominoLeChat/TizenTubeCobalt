@@ -17,7 +17,7 @@
 
 namespace blink {
 
-// Adds an "Amélioration du son" entry to the YouTube settings page, right
+// Adds a "Sound enhancement" entry to the YouTube settings page, right
 // below the "TizenTube Settings" entry, and forwards the chosen values to
 // h5vcc.tizentube.SetAudioEnhancement() (see
 // starboard/shared/starboard/player/filter/audio_enhancer.h).
@@ -36,6 +36,10 @@ namespace blink {
 // Must run before the userscript: the JSON.parse() wrapper installed here then
 // runs first, so the userscript's own entry, which it unshift()s into the
 // settings page, ends up just above this one.
+//
+// Labels are in English, or in French when YouTube's interface is in French
+// (see uiLanguage()): each label is an L('English', 'French') pair, turned
+// into text by tr() when a menu is built.
 inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   'use strict';
   if (window.__ttcAudioSettings) return;
@@ -50,16 +54,45 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   var EQ_HZ = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
   function eqKey(band) { return 'ttcAudioEq' + EQ_HZ[band]; }
 
+  // The language of YouTube's interface: yt.config_.HL once the page has it,
+  // else the hl in the PREF cookie (what YouTube's language setting stores),
+  // else the page or device language.
+  function uiLanguage() {
+    try {
+      if (window.yt && window.yt.config_ && window.yt.config_.HL) {
+        return String(window.yt.config_.HL);
+      }
+      var doc = window.document;
+      var m = doc && /(?:^|;\s*)PREF=[^;]*\bhl=([A-Za-z_-]+)/.exec(
+          doc.cookie || '');
+      if (m) return m[1];
+      return (doc && doc.documentElement && doc.documentElement.lang) ||
+             (window.navigator && window.navigator.language) || 'en';
+    } catch (e) {
+      return 'en';
+    }
+  }
+  function isFrench() { return /^fr\b/i.test(uiLanguage()); }
+  function L(en, fr) { return {en: en, fr: fr}; }
+  function tr(text) {
+    if (!text || typeof text !== 'object') return text;
+    return isFrench() ? text.fr : text.en;
+  }
+
   var TREBLE_OFF = -60;
   var AGC_OFF = -100;
   // Treble restoration, DSEE style: a single level from 0 (off) to +6, each
   // step 3 dB more regenerated treble above a fixed 10 kHz.
   var TREBLE_LEVEL_DB = [TREBLE_OFF, -24, -21, -18, -15, -12, -9];
   var TREBLE_HZ = 10000;
-  var BASS_MODES = ['Naturel', 'Dynamique', 'Psychoacoustique'];
-  var STRENGTHS = ['Désactivé', 'Léger', 'Moyen', 'Fort'];
-  var CROSSFEEDS = ['Désactivé', 'Meier (léger)', 'Chu Moy (moyen)',
-                    'bs2b (fort)'];
+  var OFF = L('Off', 'Désactivé');
+  var BASS_MODES = [L('Natural', 'Naturel'), L('Dynamic', 'Dynamique'),
+                    L('Psychoacoustic', 'Psychoacoustique')];
+  var STRENGTHS = [OFF, L('Light', 'Léger'), L('Medium', 'Moyen'),
+                   L('Strong', 'Fort')];
+  var CROSSFEEDS = [OFF, L('Meier (light)', 'Meier (léger)'),
+                    L('Chu Moy (medium)', 'Chu Moy (moyen)'),
+                    L('bs2b (strong)', 'bs2b (fort)')];
 
   // Neutral defaults that suit any device: every boost at 0 dB, preamp at
   // -1 dB for headroom, a light treble restoration and the neural upscaler
@@ -88,8 +121,8 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     ttcAudioExciter: 0,
     // Home screen recommendations (tizentube_launcher_script.h).
     ttcLauncherRecommendations: true,
-    // "Nettoyage de l'image" (Apple TV): compression artifact removal,
-    // 0 off, 1 léger, 2 moyen, 3 fort.
+    // "Picture cleanup" (Apple TV): compression artifact removal,
+    // 0 off, 1 light, 2 medium, 3 strong.
     ttcVideoCleanup: 2
   };
   for (var band = 0; band < EQ_HZ.length; band++) DEFAULTS[eqKey(band)] = 0;
@@ -128,43 +161,55 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     return {name: name, description: description, values: all};
   }
   var PRESETS = [
-    preset('Neutre', 'Tout à 0 dB, préampli -1 dB, aigus recréés +2',
+    preset(L('Neutral', 'Neutre'),
+           L('Everything at 0 dB, preamp -1 dB, treble restoration +2',
+             'Tout à 0 dB, préampli -1 dB, aigus recréés +2'),
            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], {ttcAudioPreampDb: -1}),
-    preset('Basses profondes',
-           'Basses dynamiques +9 dB sous 80 Hz, sans saturer',
+    preset(L('Deep bass', 'Basses profondes'),
+           L('Dynamic bass +9 dB below 80 Hz, without clipping',
+             'Basses dynamiques +9 dB sous 80 Hz, sans saturer'),
            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
            {ttcAudioBassMode: 1, ttcAudioBassDb: 9, ttcAudioPreampDb: -3}),
-    preset('Musique', 'Courbe en V, basses et aigus en avant, stéréo élargie',
+    preset(L('Music', 'Musique'),
+           L('V-shaped curve, bass and treble forward, wider stereo',
+             'Courbe en V, basses et aigus en avant, stéréo élargie'),
            [3, 3, 2, 0, -1, -1, 0, 2, 3, 3],
            {ttcAudioPreampDb: -4, ttcAudioBassMode: 1, ttcAudioBassDb: 4,
             ttcAudioBassHz: 60, ttcAudioTrebleLevel: 3, ttcAudioWidthDb: 2}),
-    preset('Voix et podcasts',
-           'Voix plus nettes, niveau régulier entre les vidéos',
+    preset(L('Voice and podcasts', 'Voix et podcasts'),
+           L('Clearer voices, steady level from one video to the next',
+             'Voix plus nettes, niveau régulier entre les vidéos'),
            [-4, -3, -2, 0, 1, 2, 3, 2, 1, 0],
            {ttcAudioClarityDb: 3, ttcAudioCompThresholdDb: -24,
             ttcAudioCompRatio: 3, ttcAudioAgcTargetDb: -20,
             ttcAudioAgcMaxGainDb: 9}),
-    preset('Cinéma',
-           'Basses et dialogues renforcés, dynamique d\'origine',
+    preset(L('Cinema', 'Cinéma'),
+           L('Stronger bass and dialogue, original dynamics',
+             'Basses et dialogues renforcés, dynamique d\'origine'),
            [2, 2, 1, 0, 0, 1, 2, 1, 1, 1],
            {ttcAudioPreampDb: -3, ttcAudioBassMode: 1, ttcAudioBassDb: 5,
             ttcAudioClarityDb: 2, ttcAudioWidthDb: 2}),
-    preset('Mode nuit',
-           'Écarts de volume réduits : explosions moins fortes, voix audibles',
+    preset(L('Night mode', 'Mode nuit'),
+           L('Smaller volume swings: quieter explosions, audible voices',
+             'Écarts de volume réduits : explosions moins fortes, voix ' +
+                 'audibles'),
            [-3, -2, 0, 0, 0, 1, 2, 1, 0, 0],
            {ttcAudioClarityDb: 3, ttcAudioCompThresholdDb: -30,
             ttcAudioCompRatio: 4, ttcAudioAgcTargetDb: -20,
             ttcAudioAgcMaxGainDb: 12}),
-    preset('Petits haut-parleurs (TV)',
-           'Basses psychoacoustiques : on entend des basses que le ' +
-               'haut-parleur ne peut pas reproduire',
+    preset(L('Small speakers (TV)', 'Petits haut-parleurs (TV)'),
+           L('Psychoacoustic bass: you hear bass the speaker cannot ' +
+                 'reproduce',
+             'Basses psychoacoustiques : on entend des basses que le ' +
+                 'haut-parleur ne peut pas reproduire'),
            [-12, -6, 0, 0, 0, 0, 1, 1, 0, 0],
            {ttcAudioBassMode: 2, ttcAudioBassDb: 9, ttcAudioBassHz: 120,
             ttcAudioClarityDb: 2, ttcAudioCompThresholdDb: -20,
             ttcAudioCompRatio: 2, ttcAudioAgcTargetDb: -18,
             ttcAudioAgcMaxGainDb: 6}),
-    preset('Casque',
-           'Crossfeed bs2b (moins de fatigue), basses psychoacoustiques',
+    preset(L('Headphones', 'Casque'),
+           L('bs2b crossfeed (less fatigue), psychoacoustic bass',
+             'Crossfeed bs2b (moins de fatigue), basses psychoacoustiques'),
            [1, 1, 0, 0, 0, 0, 0, 1, 1, 1],
            {ttcAudioPreampDb: -2, ttcAudioBassMode: 2, ttcAudioBassDb: 6,
             ttcAudioTrebleLevel: 3, ttcAudioCrossfeed: 3})
@@ -233,17 +278,17 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
       number(config, 'ttcAudioCrossfeed'),
       number(config, 'ttcAudioOutputDb'),
       number(config, 'ttcAudioUpscaler'),
-      // Sonic (BBE-like) removed from the menu at Clément's request: always
+      // Sonic (BBE-like) removed from the menu at the owner's request: always
       // off, whatever an older configuration stored.
       0,
       number(config, 'ttcAudioExciter')
     ]);
   }
 
-  // "Nettoyage de l'image": only where the app sees the decoded frames
+  // "Picture cleanup": only where the app sees the decoded frames
   // (Apple TV), the same platforms as the video upscaler.
   var VIDEO_CLEANUP = 'ttcVideoCleanup';
-  var CLEANUP_LEVELS = ['Désactivé', 'Léger', 'Moyen', 'Fort'];
+  var CLEANUP_LEVELS = STRENGTHS;
   function videoCleanupSupported() {
     var bridge = window.h5vcc && window.h5vcc.tizentube;
     try {
@@ -297,30 +342,34 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   // made in its menus; pick changes up from there.
   setInterval(applySettings, 1000);
 
-  // Formatting, French style.
-  function decimal(value) { return String(value).replace('.', ','); }
+  // Formatting: decimal comma in French, decimal point in English.
+  function decimal(value) {
+    return isFrench() ? String(value).replace('.', ',') : String(value);
+  }
   function formatDb(value) {
     return (value > 0 ? '+' : '') + decimal(value) + ' dB';
   }
   function formatCut(value) { return value === 0 ? '0 dB' : formatDb(value); }
   function formatBoost(value) {
-    return value === 0 ? 'Désactivé' : formatDb(value);
+    return value === 0 ? tr(OFF) : formatDb(value);
   }
   function formatHz(value) {
     return value >= 1000 ? decimal(value / 1000) + ' kHz' : value + ' Hz';
   }
   function formatLevel(value) {
-    return value === 0 ? 'Désactivé' : '+' + value;
+    return value === 0 ? tr(OFF) : '+' + value;
   }
   function formatRatio(value) {
-    return value <= 1 ? 'Désactivé' : decimal(value) + ':1';
+    return value <= 1 ? tr(OFF) : decimal(value) + ':1';
   }
   function formatThreshold(value) { return decimal(value) + ' dBFS'; }
   function formatTarget(value) {
-    return value < -30 ? 'Désactivée' : decimal(value) + ' dBFS';
+    return value < -30 ? tr(L('Off', 'Désactivée')) : decimal(value) + ' dBFS';
   }
   function formatName(names) {
-    return function(value) { return names[value] || String(value); };
+    return function(value) {
+      return names[value] ? tr(names[value]) : String(value);
+    };
   }
 
   // Menus. The userscript renders OPTIONS_SHOW menus: an option with "key"
@@ -332,13 +381,15 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   var ACTION = 'TTC_AUDIO';
 
   function valueMenu(config, header, key, values, format, description) {
+    header = tr(header);
     var options = [];
     for (var i = 0; i < values.length; i++) {
       options.push({name: format(values[i]), key: key, value: values[i]});
     }
     return {
-      name: header + ' : ' + format(number(config, key)),
-      subtitle: description,
+      name: header + (isFrench() ? ' : ' : ': ') +
+          format(number(config, key)),
+      subtitle: tr(description),
       value: null,
       menuId: VALUE_MENU_PREFIX + key,
       menuHeader: header,
@@ -347,9 +398,10 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   }
 
   function submenu(name, subtitle, id, options) {
+    name = tr(name);
     return {
       name: name,
-      subtitle: subtitle,
+      subtitle: tr(subtitle),
       value: null,
       menuId: 'ttc-audio-m-' + id,
       menuHeader: name,
@@ -360,12 +412,14 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   function actionItem(title, subtitle, checked, parameters) {
     var item = {
       compactLinkRenderer: {
-        title: {simpleText: title},
+        title: {simpleText: tr(title)},
         serviceEndpoint: {commandExecutorCommand: {commands: [
             {customAction: {action: ACTION, parameters: parameters}}]}}
       }
     };
-    if (subtitle) item.compactLinkRenderer.subtitle = {simpleText: subtitle};
+    if (subtitle) {
+      item.compactLinkRenderer.subtitle = {simpleText: tr(subtitle)};
+    }
     if (checked !== null) {
       item.compactLinkRenderer.secondaryIcon = {iconType: checked ?
           'RADIO_BUTTON_CHECKED' : 'RADIO_BUTTON_UNCHECKED'};
@@ -381,9 +435,9 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   }
   function currentPreset(config) {
     for (var i = 0; i < PRESETS.length; i++) {
-      if (matchesPreset(config, PRESETS[i])) return PRESETS[i].name;
+      if (matchesPreset(config, PRESETS[i])) return tr(PRESETS[i].name);
     }
-    return 'Personnalisé';
+    return tr(L('Custom', 'Personnalisé'));
   }
 
   function presetsMenu(config) {
@@ -393,113 +447,164 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
                               matchesPreset(config, PRESETS[i]),
                               {preset: i}));
     }
-    return submenu('Préréglages',
-                   'Point de départ, chaque réglage reste ajustable ensuite',
+    return submenu(L('Presets', 'Préréglages'),
+                   L('A starting point, every setting can still be adjusted',
+                     'Point de départ, chaque réglage reste ajustable ensuite'),
                    'presets', options);
   }
 
   function equalizerMenu(config) {
-    var options = [actionItem('Remettre à plat', 'Toutes les bandes à 0 dB',
+    var options = [actionItem(L('Reset to flat', 'Remettre à plat'),
+                              L('All bands at 0 dB', 'Toutes les bandes à 0 dB'),
                               null, {flatEq: true})];
     for (var i = 0; i < EQ_HZ.length; i++) {
       options.push(valueMenu(config, formatHz(EQ_HZ[i]), eqKey(i), EQ_CHOICES,
                              formatCut,
-                             i === 0 ? 'Grave profond (cinéma, électro)' :
-                             i === EQ_HZ.length - 1 ? 'Air, brillance' :
-                             'Filtre en cloche, une octave de large'));
+                             i === 0 ? L('Deep bass (cinema, electronic)',
+                                         'Grave profond (cinéma, électro)') :
+                             i === EQ_HZ.length - 1 ? L('Air, sparkle',
+                                                        'Air, brillance') :
+                             L('Peaking filter, one octave wide',
+                               'Filtre en cloche, une octave de large')));
     }
-    return submenu('Égaliseur 10 bandes',
-                   '31 Hz à 16 kHz, de -12 à +12 dB par bande', 'eq',
+    return submenu(L('10-band equalizer', 'Égaliseur 10 bandes'),
+                   L('31 Hz to 16 kHz, -12 to +12 dB per band',
+                     '31 Hz à 16 kHz, de -12 à +12 dB par bande'), 'eq',
                    options);
   }
 
   function bassMenu(config) {
-    return submenu('Basses', 'Naturel, dynamique ou psychoacoustique', 'bass', [
+    return submenu(L('Bass', 'Basses'),
+                   L('Natural, dynamic or psychoacoustic',
+                     'Naturel, dynamique ou psychoacoustique'), 'bass', [
       valueMenu(config, 'Mode', 'ttcAudioBassMode', [0, 1, 2],
                 formatName(BASS_MODES),
-                'Naturel : low shelf. Dynamique : se retient quand les ' +
-                'basses sont déjà fortes. Psychoacoustique : ajoute des ' +
-                'harmoniques, pour les petits haut-parleurs'),
+                L('Natural: low shelf. Dynamic: holds back when the bass ' +
+                  'is already strong. Psychoacoustic: adds harmonics, for ' +
+                  'small speakers',
+                  'Naturel : low shelf. Dynamique : se retient quand les ' +
+                  'basses sont déjà fortes. Psychoacoustique : ajoute des ' +
+                  'harmoniques, pour les petits haut-parleurs')),
       valueMenu(config, 'Gain', 'ttcAudioBassDb', range(0, 18, 1),
-                formatBoost, 'Renforcement sous la fréquence choisie'),
-      valueMenu(config, 'Fréquence', 'ttcAudioBassHz',
+                formatBoost, L('Boost below the chosen frequency',
+                               'Renforcement sous la fréquence choisie')),
+      valueMenu(config, L('Frequency', 'Fréquence'), 'ttcAudioBassHz',
                 [40, 50, 60, 80, 100, 120, 150, 200, 250], formatHz,
-                'Fréquence de coupure du renforcement')
+                L('Cutoff frequency of the boost',
+                  'Fréquence de coupure du renforcement'))
     ]);
   }
 
   function clarityMenu(config) {
-    return submenu('Clarté', 'Présence des voix', 'clarity', [
-      valueMenu(config, 'Clarté', 'ttcAudioClarityDb', range(0, 12, 1),
-                formatBoost, 'Filtre en cloche large (Q 0,7) sur le ' +
-                'haut-médium'),
-      valueMenu(config, 'Fréquence de clarté', 'ttcAudioClarityHz',
+    var CLARITY = L('Clarity', 'Clarté');
+    return submenu(CLARITY, L('Voice presence', 'Présence des voix'),
+                   'clarity', [
+      valueMenu(config, CLARITY, 'ttcAudioClarityDb', range(0, 12, 1),
+                formatBoost, L('Wide peaking filter (Q 0.7) on the ' +
+                               'upper mids',
+                               'Filtre en cloche large (Q 0,7) sur le ' +
+                               'haut-médium')),
+      valueMenu(config, L('Clarity frequency', 'Fréquence de clarté'),
+                'ttcAudioClarityHz',
                 [1000, 1500, 2000, 2500, 3000, 3500, 4000, 5000, 6000, 8000],
-                formatHz, 'Fréquence centrale du filtre')
+                formatHz, L('Center frequency of the filter',
+                            'Fréquence centrale du filtre'))
     ]);
   }
 
   function restorationMenu(config) {
-    return submenu('Restauration du son compressé',
-                   'Upscaler audio (IA), aigus recréés, Exciter',
+    return submenu(L('Compressed audio restoration',
+                     'Restauration du son compressé'),
+                   L('Audio upscaler (AI), treble restoration, Exciter',
+                     'Upscaler audio (IA), aigus recréés, Exciter'),
                    'restoration', [
-      valueMenu(config, 'Upscaler audio (IA)', 'ttcAudioUpscaler',
-                [0, 1, 2, 3], formatName(STRENGTHS),
-                'Petit réseau de neurones local : rebouche les aigus ' +
-                'creusés par la compression (le son métallique, robotique) ' +
-                'et reconstruit ceux qu\'elle coupe. Retarde le son de 21 ms'),
-      valueMenu(config, 'Aigus recréés', 'ttcAudioTrebleLevel',
-                range(0, 6, 1), formatLevel,
-                'Recrée les aigus coupés par la compression, comme le DSEE ' +
-                'de Sony (+1 = léger, +6 = fort)'),
-      valueMenu(config, 'Exciter (type Aphex)', 'ttcAudioExciter',
-                [0, 1, 2, 3], formatName(STRENGTHS),
-                'Ajoute des harmoniques discrètes au-dessus de 5 kHz : ' +
-                'présence et air')
+      valueMenu(config, L('Audio upscaler (AI)', 'Upscaler audio (IA)'),
+                'ttcAudioUpscaler', [0, 1, 2, 3], formatName(STRENGTHS),
+                L('Small on-device neural network: fills in the treble ' +
+                  'hollowed out by compression (the metallic, robotic ' +
+                  'sound) and rebuilds what it cuts. Delays the sound by ' +
+                  '21 ms',
+                  'Petit réseau de neurones local : rebouche les aigus ' +
+                  'creusés par la compression (le son métallique, ' +
+                  'robotique) et reconstruit ceux qu\'elle coupe. Retarde ' +
+                  'le son de 21 ms')),
+      valueMenu(config, L('Treble restoration', 'Aigus recréés'),
+                'ttcAudioTrebleLevel', range(0, 6, 1), formatLevel,
+                L('Recreates the treble cut by compression, like Sony\'s ' +
+                  'DSEE (+1 = light, +6 = strong)',
+                  'Recrée les aigus coupés par la compression, comme le ' +
+                  'DSEE de Sony (+1 = léger, +6 = fort)')),
+      valueMenu(config, L('Exciter (Aphex style)', 'Exciter (type Aphex)'),
+                'ttcAudioExciter', [0, 1, 2, 3], formatName(STRENGTHS),
+                L('Adds subtle harmonics above 5 kHz: presence and air',
+                  'Ajoute des harmoniques discrètes au-dessus de 5 kHz : ' +
+                  'présence et air'))
     ]);
   }
 
   function dynamicsMenu(config) {
-    return submenu('Dynamique', 'Compresseur et normalisation du volume',
+    return submenu(L('Dynamics', 'Dynamique'),
+                   L('Compressor and volume normalization',
+                     'Compresseur et normalisation du volume'),
                    'dynamics', [
-      valueMenu(config, 'Compresseur, taux', 'ttcAudioCompRatio',
-                [1, 1.5, 2, 3, 4, 6, 8, 10], formatRatio,
-                'Réduit l\'écart entre passages forts et faibles ' +
-                '(gain de compensation automatique)'),
-      valueMenu(config, 'Compresseur, seuil', 'ttcAudioCompThresholdDb',
+      valueMenu(config, L('Compressor, ratio', 'Compresseur, taux'),
+                'ttcAudioCompRatio', [1, 1.5, 2, 3, 4, 6, 8, 10], formatRatio,
+                L('Narrows the gap between loud and quiet passages ' +
+                  '(automatic makeup gain)',
+                  'Réduit l\'écart entre passages forts et faibles ' +
+                  '(gain de compensation automatique)')),
+      valueMenu(config, L('Compressor, threshold', 'Compresseur, seuil'),
+                'ttcAudioCompThresholdDb',
                 [-6, -10, -12, -15, -18, -20, -24, -30, -36, -40],
-                formatThreshold, 'Niveau crête au-dessus duquel il agit'),
-      valueMenu(config, 'Normalisation du volume', 'ttcAudioAgcTargetDb',
+                formatThreshold, L('Peak level above which it acts',
+                                   'Niveau crête au-dessus duquel il agit')),
+      valueMenu(config, L('Volume normalization', 'Normalisation du volume'),
+                'ttcAudioAgcTargetDb',
                 [AGC_OFF, -30, -27, -24, -23, -20, -18, -16, -14, -12],
                 formatTarget,
-                'Amène chaque vidéo au même niveau moyen, lentement ' +
-                '(-23 dBFS ≈ norme TV, -14 dBFS ≈ musique en ligne)'),
-      valueMenu(config, 'Normalisation, gain max', 'ttcAudioAgcMaxGainDb',
-                range(0, 18, 3), formatBoost,
-                'Limite le gain ajouté aux vidéos très faibles')
+                L('Slowly brings every video to the same average level ' +
+                  '(-23 dBFS ≈ TV standard, -14 dBFS ≈ streaming music)',
+                  'Amène chaque vidéo au même niveau moyen, lentement ' +
+                  '(-23 dBFS ≈ norme TV, -14 dBFS ≈ musique en ligne)')),
+      valueMenu(config, L('Normalization, max gain',
+                          'Normalisation, gain max'),
+                'ttcAudioAgcMaxGainDb', range(0, 18, 3), formatBoost,
+                L('Limits the gain added to very quiet videos',
+                  'Limite le gain ajouté aux vidéos très faibles'))
     ]);
   }
 
   function spaceMenu(config) {
-    return submenu('Spatialisation', 'Largeur stéréo, crossfeed casque',
+    return submenu(L('Spatial', 'Spatialisation'),
+                   L('Stereo width, headphone crossfeed',
+                     'Largeur stéréo, crossfeed casque'),
                    'space', [
-      valueMenu(config, 'Largeur stéréo', 'ttcAudioWidthDb', range(0, 12, 1),
-                formatBoost, 'Gain sur le signal latéral (G-D)'),
-      valueMenu(config, 'Crossfeed casque', 'ttcAudioCrossfeed', [0, 1, 2, 3],
-                formatName(CROSSFEEDS),
-                'Mélange un peu de chaque oreille dans l\'autre, comme ' +
-                'des enceintes : moins de fatigue au casque')
+      valueMenu(config, L('Stereo width', 'Largeur stéréo'),
+                'ttcAudioWidthDb', range(0, 12, 1), formatBoost,
+                L('Gain on the side signal (L-R)',
+                  'Gain sur le signal latéral (G-D)')),
+      valueMenu(config, L('Headphone crossfeed', 'Crossfeed casque'),
+                'ttcAudioCrossfeed', [0, 1, 2, 3], formatName(CROSSFEEDS),
+                L('Blends a little of each ear into the other, like ' +
+                  'speakers: less fatigue on headphones',
+                  'Mélange un peu de chaque oreille dans l\'autre, comme ' +
+                  'des enceintes : moins de fatigue au casque'))
     ]);
   }
 
   function levelsMenu(config) {
-    return submenu('Niveaux', 'Préampli et gain de sortie', 'levels', [
-      valueMenu(config, 'Préampli', 'ttcAudioPreampDb', range(0, -12, -1),
-                formatCut, 'Baisse l\'entrée pour laisser de la marge ' +
-                'aux renforcements'),
-      valueMenu(config, 'Gain de sortie', 'ttcAudioOutputDb',
+    return submenu(L('Levels', 'Niveaux'),
+                   L('Preamp and output gain', 'Préampli et gain de sortie'),
+                   'levels', [
+      valueMenu(config, L('Preamp', 'Préampli'), 'ttcAudioPreampDb',
+                range(0, -12, -1), formatCut,
+                L('Lowers the input to leave headroom for the boosts',
+                  'Baisse l\'entrée pour laisser de la marge ' +
+                  'aux renforcements')),
+      valueMenu(config, L('Output gain', 'Gain de sortie'), 'ttcAudioOutputDb',
                 range(-12, 12, 1), formatCut,
-                'Après tous les effets, limiteur à -1 dBFS')
+                L('After all effects, limiter at -1 dBFS',
+                  'Après tous les effets, limiteur à -1 dBFS'))
     ]);
   }
 
@@ -507,8 +612,10 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     var config = readConfig() || DEFAULTS;
     return [
       {
-        name: 'Activer l\'amélioration du son',
-        subtitle: 'Sans effet en passthrough Dolby (AC-3/E-AC-3)',
+        name: tr(L('Enable sound enhancement',
+                   'Activer l\'amélioration du son')),
+        subtitle: tr(L('No effect in Dolby passthrough (AC-3/E-AC-3)',
+                       'Sans effet en passthrough Dolby (AC-3/E-AC-3)')),
         value: ENABLED
       },
       presetsMenu(config),
@@ -520,8 +627,10 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
       spaceMenu(config),
       levelsMenu(config),
       {
-        name: 'Toujours le meilleur flux audio',
-        subtitle: 'Écarte les flux audio de plus faible débit',
+        name: tr(L('Always the best audio stream',
+                   'Toujours le meilleur flux audio')),
+        subtitle: tr(L('Drops the lower-bitrate audio streams',
+                       'Écarte les flux audio de plus faible débit')),
         value: BEST_STREAM
       }
     ];
@@ -542,10 +651,11 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     };
   }
   function rootMenu() {
-    return {menuId: MENU_ID, menuHeader: 'Amélioration du son',
+    return {menuId: MENU_ID, menuHeader: tr(AUDIO_TITLE),
             options: audioOptions()};
   }
   function audioMenu() { return menuCommand(rootMenu(), false, 0); }
+  var AUDIO_TITLE = L('Sound enhancement', 'Amélioration du son');
 
   // Finds the menu |menuId| in the current menu tree, with its parent and
   // its position in the parent.
@@ -564,20 +674,23 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     return null;
   }
 
-  // "Recommandations sur l'écran d'accueil": the switch read by
+  // "Home screen recommendations": the switch read by
   // tizentube_launcher_script.h. Off, the Android TV "TizenTube" channel is
   // emptied. Only shown where that script runs (not on Apple TV, whose Top
   // Shelf always shows the app's static image).
   var LAUNCHER = 'ttcLauncherRecommendations';
-  var LAUNCHER_TITLE = 'Recommandations sur l\'écran d\'accueil';
+  var LAUNCHER_TITLE = L('Home screen recommendations',
+                         'Recommandations sur l\'écran d\'accueil');
   function launcherMenu() {
     return menuCommand({
       menuId: 'ttc-launcher-settings',
-      menuHeader: LAUNCHER_TITLE,
+      menuHeader: tr(LAUNCHER_TITLE),
       options: [
         {
-          name: 'Afficher les recommandations',
-          subtitle: 'Chaîne TizenTube sur l\'écran d\'accueil Android TV',
+          name: tr(L('Show recommendations', 'Afficher les recommandations')),
+          subtitle: tr(L('TizenTube channel on the Android TV home screen',
+                         'Chaîne TizenTube sur l\'écran d\'accueil ' +
+                             'Android TV')),
           value: LAUNCHER
         }
       ]
@@ -588,10 +701,13 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     var on = config[LAUNCHER] !== false;
     return {
       settingActionRenderer: {
-        title: {runs: [{text: LAUNCHER_TITLE}]},
-        summary: {runs: [{text: 'Chaîne TizenTube (Android TV) : ' +
-                                 (on ? 'Activées' : 'Désactivées')}]},
-        actionLabel: {runs: [{text: LAUNCHER_TITLE}]},
+        title: {runs: [{text: tr(LAUNCHER_TITLE)}]},
+        summary: {runs: [{text: tr(on ?
+            L('TizenTube channel (Android TV): On',
+              'Chaîne TizenTube (Android TV) : Activées') :
+            L('TizenTube channel (Android TV): Off',
+              'Chaîne TizenTube (Android TV) : Désactivées'))}]},
+        actionLabel: {runs: [{text: tr(LAUNCHER_TITLE)}]},
         serviceEndpoint: launcherMenu(),
         itemId: 'tizentube_launcher_open_action',
         trackingParams: 'null',
@@ -601,37 +717,45 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     };
   }
 
-  var CLEANUP_TITLE = 'Nettoyage de l\'image';
+  var CLEANUP_TITLE = L('Picture cleanup', 'Nettoyage de l\'image');
   function cleanupMenu() {
     var config = readConfig() || DEFAULTS;
     var options = [];
     var descriptions = [
-      'L\'image telle que YouTube l\'envoie',
-      'Discret : garde tout le grain et les détails fins',
-      'Recommandé : enlève les blocs, le fourmillement autour des ' +
-          'contours et les dégradés en escalier',
-      'Maximum : image plus lisse, quelques détails fins en moins'
+      L('The picture as YouTube sends it',
+        'L\'image telle que YouTube l\'envoie'),
+      L('Subtle: keeps all the grain and fine detail',
+        'Discret : garde tout le grain et les détails fins'),
+      L('Recommended: removes blocks, shimmering around edges and ' +
+            'banding in gradients',
+        'Recommandé : enlève les blocs, le fourmillement autour des ' +
+            'contours et les dégradés en escalier'),
+      L('Maximum: smoother picture, a little less fine detail',
+        'Maximum : image plus lisse, quelques détails fins en moins')
     ];
     for (var i = 0; i < CLEANUP_LEVELS.length; i++) {
-      options.push({name: CLEANUP_LEVELS[i], subtitle: descriptions[i],
+      options.push({name: tr(CLEANUP_LEVELS[i]), subtitle: tr(descriptions[i]),
                     key: VIDEO_CLEANUP, value: i});
     }
     return menuCommand({
       menuId: 'ttc-video-cleanup',
-      menuHeader: CLEANUP_TITLE,
+      menuHeader: tr(CLEANUP_TITLE),
       options: options
     }, false, cleanupLevel(config));
   }
   function cleanupSummary() {
-    return CLEANUP_LEVELS[cleanupLevel(readConfig() || DEFAULTS)];
+    return tr(CLEANUP_LEVELS[cleanupLevel(readConfig() || DEFAULTS)]);
   }
   function cleanupSettingItem() {
     return {
       settingActionRenderer: {
-        title: {runs: [{text: CLEANUP_TITLE}]},
-        summary: {runs: [{text: 'Retire les artefacts de compression ' +
-                                 'vidéo : ' + cleanupSummary()}]},
-        actionLabel: {runs: [{text: CLEANUP_TITLE}]},
+        title: {runs: [{text: tr(CLEANUP_TITLE)}]},
+        summary: {runs: [{text: tr(L('Removes video compression ' +
+                                         'artifacts: ',
+                                     'Retire les artefacts de compression ' +
+                                         'vidéo : ')) +
+                                 cleanupSummary()}]},
+        actionLabel: {runs: [{text: tr(CLEANUP_TITLE)}]},
         serviceEndpoint: cleanupMenu(),
         itemId: 'tizentube_video_cleanup_open_action',
         trackingParams: 'null',
@@ -642,7 +766,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   }
 
   function audioCategory() {
-    var title = 'Amélioration du son';
+    var title = tr(AUDIO_TITLE);
     return {
       settingCategoryCollectionRenderer: {
         categoryId: 'tizentube_audio_category',
@@ -651,8 +775,11 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
         items: [{
           settingActionRenderer: {
             title: {runs: [{text: title}]},
-            summary: {runs: [{text: 'Préréglages, égaliseur 10 bandes, ' +
-                'basses, compresseur, normalisation, spatialisation'}]},
+            summary: {runs: [{text: tr(L(
+                'Presets, 10-band equalizer, bass, compressor, ' +
+                    'normalization, spatial',
+                'Préréglages, égaliseur 10 bandes, basses, compresseur, ' +
+                    'normalisation, spatialisation'))}]},
             actionLabel: {runs: [{text: title}]},
             serviceEndpoint: audioMenu(),
             itemId: 'tizentube_audio_open_action',
@@ -683,7 +810,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     return hasCategory;
   }
 
-  // Player shortcut: an "Amélioration du son" item in the player's settings
+  // Player shortcut: a "Sound enhancement" item in the player's settings
   // panel (the popup with quality and speed), to adjust while watching. The
   // userscript adds its own items to that popup the same way, in its
   // resolveCommand() hook; whichever hook runs first, both see the popup.
@@ -702,7 +829,8 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     if (!list || !Array.isArray(list.items)) return;
     var config = readConfig() || DEFAULTS;
     var subtitle = config[ENABLED] === true ?
-        'Activée, ' + currentPreset(config) : 'Désactivée';
+        tr(L('On, ', 'Activée, ')) + currentPreset(config) :
+        tr(L('Off', 'Désactivée'));
     for (var i = 0; i < list.items.length; i++) {
       // The app may reuse the same popup command: refresh, don't duplicate.
       if (list.items[i] && list.items[i].ttcAudioItem === PLAYER_ITEM_ID) {
@@ -716,7 +844,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     var item = {
       ttcAudioItem: PLAYER_ITEM_ID,
       compactLinkRenderer: {
-        title: {simpleText: 'Amélioration du son'},
+        title: {simpleText: tr(AUDIO_TITLE)},
         subtitle: {simpleText: subtitle},
         icon: {iconType: 'VOLUME_UP'},
         secondaryIcon: {iconType: 'CHEVRON_RIGHT'},
@@ -727,7 +855,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     addCleanupShortcut(list);
   }
 
-  // Same, for "Nettoyage de l'image", to compare while watching.
+  // Same, for "Picture cleanup", to compare while watching.
   var CLEANUP_ITEM_ID = 'ttc-video-cleanup-player-item';
   function addCleanupShortcut(list) {
     if (!videoCleanupSupported()) return;
@@ -749,7 +877,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     list.items.splice(position || Math.min(3, list.items.length), 0, {
       ttcAudioItem: CLEANUP_ITEM_ID,
       compactLinkRenderer: {
-        title: {simpleText: CLEANUP_TITLE},
+        title: {simpleText: tr(CLEANUP_TITLE)},
         subtitle: {simpleText: cleanupSummary()},
         icon: {iconType: 'SETTINGS'},
         secondaryIcon: {iconType: 'CHEVRON_RIGHT'},

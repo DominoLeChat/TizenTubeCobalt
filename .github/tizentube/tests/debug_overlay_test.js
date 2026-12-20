@@ -117,14 +117,14 @@ test('the played itag comes from the media requests', () => {
   assert.strictEqual(opened.length, 1, 'the request still goes out');
   const all = text(lines);
   assert.match(all, /AUDIO .*itag 250/);
-  assert.match(all, /Flux itag 250 opus · 48 kHz · stéréo · qualité basse \[requêtes\]/);
-  assert.match(all, /annoncé 70\skb\/s · fichier 70\skb\/s/);
+  assert.match(all, /Stream itag 250 opus · 48 kHz · stereo · quality low \[requests\]/);
+  assert.match(all, /announced 70\skb\/s · file 70\skb\/s/);
   // The best offer is 251, not played: shown as a warning.
-  const offered = lineWith(lines, 'Proposés');
+  const offered = lineWith(lines, 'Offered');
   assert.ok(offered[0].indexOf('251 opus 135k') >= 0, offered[0]);
   assert.ok(offered[0].indexOf('▶250 opus 70k') >= 0, offered[0]);
   assert.strictEqual(offered[1], WARN);
-  assert.match(all, /YouTube ne joue pas son meilleur flux \(itag 251, 135\skb\/s\)/);
+  assert.match(all, /YouTube is not playing its best stream \(itag 251, 135\skb\/s\)/);
 });
 
 test('the player report wins, and the best stream is not a warning', () => {
@@ -136,15 +136,15 @@ test('the player report wins, and the best stream is not a warning', () => {
                '&dur=200&mime=audio%2Fwebm'],
   });
   const all = text(lines);
-  assert.match(all, /Flux itag 251 opus · 48 kHz · stéréo · qualité moyenne \[lecteur\]/);
-  assert.doesNotMatch(all, /ne joue pas/);
-  assert.notStrictEqual(lineWith(lines, 'Proposés')[1], WARN);
+  assert.match(all, /Stream itag 251 opus · 48 kHz · stereo · quality medium \[player\]/);
+  assert.doesNotMatch(all, /is not playing/);
+  assert.notStrictEqual(lineWith(lines, 'Offered')[1], WARN);
 });
 
 test('getVideoStats() afmt is used too', () => {
   const player = {getVideoStats: () => ({afmt: '140', fmt: '248'})};
   const all = text(run({player}).lines);
-  assert.match(all, /Flux itag 140 aac · 44,1 kHz/);
+  assert.match(all, /Stream itag 140 aac · 44.1 kHz/);
 });
 
 test('native measurements: real bitrate, codec, bandwidth, output', () => {
@@ -154,17 +154,17 @@ test('native measurements: real bitrate, codec, bandwidth, output', () => {
       audio: {path: 'PCM (AVSampleBufferAudioRenderer)', codec: 'opus',
               format: '2 ch, 48000 Hz', encodedKbps: 131.2,
               encodedAvgKbps: 129.8, encodedSeconds: 42,
-              codecDetail: 'Opus CELT, bande 20 kHz, trames de 20 ms, stéréo',
-              output: 'HDMI (LG TV) · 48000 Hz · 2 canaux'},
+              codecDetail: 'Opus CELT, band 20 kHz, 20 ms frames, stereo',
+              output: 'HDMI (LG TV) · 48000 Hz · 2 channels'},
       bandwidth: {inHz: 20250, outHz: 20438},
     },
   });
   const all = text(lines);
-  assert.match(all, /Débit réel 131\skb\/s \(moy\. 130\skb\/s sur 42 s\) · annoncé 135\skb\/s · fichier 135\skb\/s/);
-  assert.match(all, /Codec Opus CELT, bande 20 kHz, trames de 20 ms, stéréo/);
-  assert.match(all, /Bande passante 20,3 kHz → après effets 20,4 kHz/);
-  assert.match(all, /Sortie HDMI \(LG TV\) · 48000 Hz · 2 canaux/);
-  assert.notStrictEqual(lineWith(lines, 'Débit réel')[1], WARN);
+  assert.match(all, /Real bitrate 131\skb\/s \(avg 130\skb\/s over 42 s\) · announced 135\skb\/s · file 135\skb\/s/);
+  assert.match(all, /Codec Opus CELT, band 20 kHz, 20 ms frames, stereo/);
+  assert.match(all, /Bandwidth 20.3 kHz → after effects 20.4 kHz/);
+  assert.match(all, /Output HDMI \(LG TV\) · 48000 Hz · 2 channels/);
+  assert.notStrictEqual(lineWith(lines, 'Real bitrate')[1], WARN);
 });
 
 test('low quality is flagged: 64 kb/s, HE-AAC, narrow band, Bluetooth', () => {
@@ -172,16 +172,16 @@ test('low quality is flagged: 64 kb/s, HE-AAC, narrow band, Bluetooth', () => {
     player: {getVideoStats: () => ({afmt: '139'})},
     native: {
       audio: {codec: 'aac', encodedKbps: 48, codecDetail: 'HE-AAC (SBR)',
-              output: 'Bluetooth (AirPods) · 48000 Hz · 2 canaux'},
+              output: 'Bluetooth (AirPods) · 48000 Hz · 2 channels'},
       bandwidth: {inHz: 11000, outHz: -1},
     },
   });
   const all = text(lines);
-  assert.match(all, /Flux itag 139 he-aac · 22,1 kHz/);
-  assert.strictEqual(lineWith(lines, 'Débit réel 48\u00a0kb/s')[1], WARN);
+  assert.match(all, /Stream itag 139 he-aac · 22.1 kHz/);
+  assert.strictEqual(lineWith(lines, 'Real bitrate 48\u00a0kb/s')[1], WARN);
   assert.strictEqual(lineWith(lines, 'Codec HE-AAC')[1], WARN);
-  assert.strictEqual(lineWith(lines, 'Bande passante 11,0 kHz')[1], WARN);
-  assert.strictEqual(lineWith(lines, 'Sortie Bluetooth')[1], WARN);
+  assert.strictEqual(lineWith(lines, 'Bandwidth 11.0 kHz')[1], WARN);
+  assert.strictEqual(lineWith(lines, 'Output Bluetooth')[1], WARN);
 });
 
 test('the bandwidth shown is the highest of the last measurements', () => {
@@ -189,12 +189,12 @@ test('the bandwidth shown is the highest of the last measurements', () => {
   const {overlay} = run({native});
   native.bandwidth = {inHz: 9000, outHz: -1};
   const all = text(overlay.collect());
-  assert.match(all, /Bande passante 17,4 kHz/);
+  assert.match(all, /Bandwidth 17.4 kHz/);
 });
 
 test('without the itag, a guess by codec is marked as such', () => {
   const all = text(run({native: {audio: {codec: 'opus'}}}).lines);
-  assert.match(all, /\[supposé \(même codec\)\]/);
+  assert.match(all, /\[guessed \(same codec\)\]/);
 });
 
 test('SABR without player report: unknown stream', () => {
@@ -202,7 +202,7 @@ test('SABR without player report: unknown stream', () => {
     formats: false,
     requests: ['https://x.googlevideo.com/videoplayback?sabr=1&rn=1'],
   }).lines);
-  assert.match(all, /Flux : inconnu \(YouTube en SABR/);
+  assert.match(all, /Stream: unknown \(YouTube on SABR/);
 });
 
 test('fetch() requests are seen too', async () => {
@@ -211,7 +211,7 @@ test('fetch() requests are seen too', async () => {
                             'itag=140&clen=3225000&dur=200&mime=audio%2Fmp4');
   assert.ok(sent instanceof Object, 'the request still goes out');
   assert.strictEqual(overlay.snapshot().requested.audio.itag, '140');
-  assert.match(text(overlay.collect()), /Flux itag 140 aac .*\[requêtes\]/);
+  assert.match(text(overlay.collect()), /Stream itag 140 aac .*\[requests\]/);
 });
 
 test('video offer: a higher definition not played is a warning', () => {
@@ -225,12 +225,12 @@ test('video offer: a higher definition not played is a warning', () => {
      qualityLabel: '1080p'},
   ]);
   const {lines} = run({formats});
-  const offered = lines.find((l) => /^ {2}Proposés 271/.test(l[0]));
+  const offered = lines.find((l) => /^ {2}Offered 271/.test(l[0]));
   assert.ok(offered, text(lines));
   assert.match(offered[0], /271 vp9 1440p 9000k · 137 avc 1080p 4000k/);
   assert.strictEqual(offered[1], WARN);
   assert.match(text(lines),
-               /YouTube ne joue pas la meilleure définition \(itag 271, 1440p\)/);
+               /YouTube is not playing the best resolution \(itag 271, 1440p\)/);
 });
 
 test('video offer: nothing better, no warning', () => {
@@ -239,21 +239,21 @@ test('video offer: nothing better, no warning', () => {
      width: 1280, height: 720, fps: 30, qualityLabel: '720p'},
   ]);
   const {lines} = run({formats});
-  const offered = lines.find((l) => /^ {2}Proposés 248/.test(l[0]));
+  const offered = lines.find((l) => /^ {2}Offered 248/.test(l[0]));
   assert.ok(offered, text(lines));
   assert.notStrictEqual(offered[1], WARN);
-  assert.doesNotMatch(text(lines), /meilleure définition/);
+  assert.doesNotMatch(text(lines), /best resolution/);
 });
 
 test('the picture cleanup status is shown', () => {
   const {lines} = run({native: {video: {
-    cleanup: 'moyen · 1920×1080 en 10 bits (1,2 ms/image)'}}});
-  const line = lineWith(lines, 'Nettoyage');
+    cleanup: 'medium · 1920×1080 in 10 bits (1.2 ms/frame)'}}});
+  const line = lineWith(lines, 'Cleanup');
   assert.strictEqual(line[0],
-                     '  Nettoyage moyen · 1920×1080 en 10 bits (1,2 ms/image)');
+                     '  Cleanup medium · 1920×1080 in 10 bits (1.2 ms/frame)');
   const slow = lineWith(run({native: {video: {
-    cleanup: 'arrêté, trop lent (30,0 ms/image pour 33,3 ms entre images)'}}})
-                            .lines, 'Nettoyage');
+    cleanup: 'stopped, too slow (30.0 ms/frame for 33.3 ms between frames)'}}})
+                            .lines, 'Cleanup');
   assert.strictEqual(slow[1], WARN);
 });
 

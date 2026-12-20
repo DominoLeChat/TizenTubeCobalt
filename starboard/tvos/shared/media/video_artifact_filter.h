@@ -22,7 +22,7 @@
 
 namespace starboard {
 
-// "Nettoyage de l'image": removes what low-bitrate compression leaves in
+// "Picture cleanup": removes what low-bitrate compression leaves in
 // decoded frames (blocks, ringing and mosquito noise around edges, color
 // blotches, banding in gradients) with Metal compute kernels (see
 // video_artifact_filter_kernels.h), at the strength chosen in the settings

@@ -289,11 +289,11 @@ jobs:
           files=()
           if [[ -f dist/universal.apk ]]; then
             mv dist/universal.apk "dist/TizenTubeCobalt-${TAG}.apk"
-            files+=("dist/TizenTubeCobalt-${TAG}.apk#TizenTubeCobalt-${TAG}.apk (32 et 64 bits / 32 and 64-bit)")
+            files+=("dist/TizenTubeCobalt-${TAG}.apk#TizenTubeCobalt-${TAG}.apk (32 and 64-bit)")
             if [[ "${LEGACY_UPDATER_ASSETS}" == "true" ]]; then
               for arch in arm arm64; do
                 cp "dist/TizenTubeCobalt-${TAG}.apk" "dist/TizenTubeCobalt-${TAG}-${arch}.apk"
-                files+=("dist/TizenTubeCobalt-${TAG}-${arch}.apk#TizenTubeCobalt-${TAG}-${arch}.apk (même APK, pour la mise à jour depuis la v2.1.x / same APK, for updates from v2.1.x)")
+                files+=("dist/TizenTubeCobalt-${TAG}-${arch}.apk#TizenTubeCobalt-${TAG}-${arch}.apk (same APK, for updates from v2.1.x)")
               done
             fi
           else

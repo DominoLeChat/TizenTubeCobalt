@@ -52,7 +52,7 @@ function lockup(id, title, channel) {
   } };
 }
 
-const ageTile = tile('AAAAAAAAAA4', 'Film complet', 'Chaîne');
+const ageTile = tile('AAAAAAAAAA4', 'Full movie', 'Channel');
 ageTile.tileRenderer.header.tileHeaderRenderer.badges =
     [{ metadataBadgeRenderer: { style: 'BADGE_STYLE_TYPE_AGE_RESTRICTED', label: '18+' } }];
 const shortTile = tile('AAAAAAAAAA5', 'Short', 'X');
@@ -60,21 +60,21 @@ shortTile.tileRenderer.onSelectCommand = { reelWatchEndpoint: { videoId: 'AAAAAA
 
 const home = { contents: { tvBrowseRenderer: { content: { tvSurfaceContentRenderer: {
   content: { sectionListRenderer: { contents: [
-    { shelfRenderer: { title: { simpleText: 'Recommandé' }, content: { horizontalListRenderer: {
+    { shelfRenderer: { title: { simpleText: 'Recommended' }, content: { horizontalListRenderer: {
       items: [
-        tile('AAAAAAAAAA1', 'Une recette de crêpes', 'Cuisine'),
+        tile('AAAAAAAAAA1', 'A pancake recipe', 'Cooking'),
         tile('AAAAAAAAAA2', 'Top 10 Sexy moments', 'Clips'),
-        tile('AAAAAAAAAA3', 'Vidéo érotique', 'Clips'),
+        tile('AAAAAAAAAA3', 'Vidéo érotique', 'Clips'),  // French, with accents
         ageTile, shortTile,
-        tile('AAAAAAAAAA6', 'Essex travel guide', 'Voyages'),   // "sex" inside a word
-        tile('AAAAAAAAAA7', 'Vidéo bloquée par le test', 'X'),
-        tile('AAAAAAAAAA8', 'Inconnue', 'X'),
-        tile('AAAAAAAAAA1', 'Doublon', 'Cuisine'),
+        tile('AAAAAAAAAA6', 'Essex travel guide', 'Travel'),   // "sex" inside a word
+        tile('AAAAAAAAAA7', 'Video blocked by the test', 'X'),
+        tile('AAAAAAAAAA8', 'Unknown', 'X'),
+        tile('AAAAAAAAAA1', 'Duplicate', 'Cooking'),
       ] } } } },
     { shelfRenderer: { tvhtml5ShelfRendererType: 'TVHTML5_SHELF_RENDERER_TYPE_SHORTS',
       title: { simpleText: 'Shorts' }, content: { horizontalListRenderer: {
         items: [tile('AAAAAAAAAA9', 'Short shelf', 'X')] } } } },
-    { shelfRenderer: { title: { runs: [{ text: 'Abonnements' }] },
+    { shelfRenderer: { title: { runs: [{ text: 'Subscriptions' }] },
       content: { horizontalListRenderer: { items: [lockup('BBBBBBBBBB1', 'Lockup video', 'Chan')] } } } },
   ] } } } } } } };
 
@@ -133,11 +133,11 @@ assert(!L._isHomeRequest('{"browseId":"default","continuation":"x"}'));
 const all = L._collect(home);
 same(all.map(v => v.id), ['AAAAAAAAAA1', 'AAAAAAAAAA2', 'AAAAAAAAAA3',
   'AAAAAAAAAA4', 'AAAAAAAAAA6', 'AAAAAAAAAA7', 'AAAAAAAAAA8', 'BBBBBBBBBB1']);
-assert.strictEqual(all[0].channel, 'Cuisine');
+assert.strictEqual(all[0].channel, 'Cooking');
 assert.strictEqual(all[0].duration, '12:34');
-assert.strictEqual(all[0].shelf, 'Recommandé');
+assert.strictEqual(all[0].shelf, 'Recommended');
 assert.strictEqual(all[7].channel, 'Chan');
-assert.strictEqual(all[7].shelf, 'Abonnements');
+assert.strictEqual(all[7].shelf, 'Subscriptions');
 
 // Local filter.
 const local = all.filter(L._passesLocalFilter).map(v => v.id);
@@ -149,6 +149,7 @@ assert.strictEqual(L._verdictOf({ playabilityStatus: { status: 'CONTENT_CHECK_RE
 assert.strictEqual(L._verdictOf({ playabilityStatus: { status: 'OK' },
   microformat: { playerMicroformatRenderer: { isFamilySafe: false } } }, 'x'), false);
 assert.strictEqual(L._verdictOf({ playabilityStatus: { status: 'UNPLAYABLE',
+  // French age restriction message.
   reason: 'Cette vidéo est soumise à une limite d\'âge' } }, 'x'), false);
 assert.strictEqual(L._verdictOf({ playabilityStatus: { status: 'LOGIN_REQUIRED',
   reason: "Sign in to confirm you're not a bot" } }, 'x'), null);
@@ -241,7 +242,7 @@ function viaAppIdentity() {
   }, 4300);
 }
 
-// "Recommandations sur l'écran d'accueil" off (ytaf-configuration
+// "Home screen recommendations" off (ytaf-configuration
 // ttcLauncherRecommendations = false): an empty list right away, the home
 // page is ignored; back on, the last home page is sent again.
 function switchedOff() {

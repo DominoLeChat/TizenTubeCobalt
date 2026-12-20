@@ -4076,7 +4076,7 @@ void Document::ImplicitClose() {
       // scripts without a nonce, so an injected inline <script> never runs.
       LocalDOMWindow* window = GetFrame()->DomWindow();
 
-      // "Amélioration du son" settings entry and audio enhancement bridge.
+      // "Sound enhancement" settings entry and audio enhancement bridge.
       // Must run before the userscript, see the header.
       if (window) {
         ClassicScript::CreateUnspecifiedScript(

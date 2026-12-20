@@ -49,7 +49,7 @@ constexpr int kMaxTenBitHeight = 1440;
 // past this, frames are shown as decoded rather than using more memory.
 constexpr int kMaxOutputBuffers = 40;
 
-const char* const kLevelNames[] = {"désactivé", "léger", "moyen", "fort"};
+const char* const kLevelNames[] = {"off", "light", "medium", "strong"};
 
 bool IsTenBit(OSType format) {
   return format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
@@ -85,13 +85,11 @@ std::string FourCc(OSType format) {
   return text;
 }
 
-// "3,1": decimal comma, like the rest of the overlay.
+// "3.1", like the rest of the overlay.
 std::string Decimal(double value) {
   char text[32];
   snprintf(text, sizeof(text), "%.1f", value);
-  std::string result = text;
-  std::replace(result.begin(), result.end(), '.', ',');
-  return result;
+  return text;
 }
 
 std::string Size(int width, int height) {
@@ -100,7 +98,7 @@ std::string Size(int width, int height) {
 
 std::string Describe(NSError* error) {
   if (!error) {
-    return "erreur inconnue";
+    return "unknown error";
   }
   return std::string([error.domain UTF8String] ?: "") + " " +
          std::to_string(error.code);
@@ -217,8 +215,8 @@ struct VideoArtifactFilter::State {
                                        NSString* name) {
     id<MTLFunction> function = [library newFunctionWithName:name];
     if (!function) {
-      setup_error = std::string("fonction ") + [name UTF8String] +
-                    " introuvable";
+      setup_error = std::string("function ") + [name UTF8String] +
+                    " not found";
       return nil;
     }
     NSError* error = nil;
@@ -239,7 +237,7 @@ struct VideoArtifactFilter::State {
     setup_tried = true;
     device = MTLCreateSystemDefaultDevice();
     if (!device) {
-      setup_error = "pas de GPU Metal";
+      setup_error = "no Metal GPU";
       return false;
     }
     queue = [device newCommandQueue];
@@ -252,7 +250,7 @@ struct VideoArtifactFilter::State {
                                                   options:nil
                                                     error:&error];
     if (!library) {
-      setup_error = "compilation des shaders impossible (" +
+      setup_error = "shader compilation failed (" +
                     Describe(error) + ")";
       SB_LOG(ERROR) << "TizenTube cleanup: "
                     << [[error localizedDescription] UTF8String];
@@ -269,7 +267,7 @@ struct VideoArtifactFilter::State {
                                                 device, NULL, &cache);
     if (result != kCVReturnSuccess || !cache) {
       cache = nullptr;
-      setup_error = "cache de textures (" + std::to_string(result) + ")";
+      setup_error = "texture cache (" + std::to_string(result) + ")";
       return false;
     }
     return true;
@@ -359,10 +357,10 @@ struct VideoArtifactFilter::State {
 
   std::string ActiveStatus() const {
     std::string status = std::string(kLevelNames[level]) + " · " +
-                         Size(width, height) + " en " +
+                         Size(width, height) + " in " +
                          (IsTenBit(output_format) ? "10" : "8") + " bits";
     if (frames > 0) {
-      status += " (" + Decimal(average_ms) + " ms/image)";
+      status += " (" + Decimal(average_ms) + " ms/frame)";
     }
     return status;
   }
@@ -391,7 +389,7 @@ CVPixelBufferRef VideoArtifactFilter::Process(CVPixelBufferRef source,
   State& s = *state_;
   const int level = GetVideoCleanupLevel();
   if (level <= 0) {
-    s.Report("désactivé");
+    s.Report("off");
     return nullptr;
   }
   if (!source) {
@@ -399,7 +397,7 @@ CVPixelBufferRef VideoArtifactFilter::Process(CVPixelBufferRef source,
   }
   const OSType input = CVPixelBufferGetPixelFormatType(source);
   if (!IsSupported(input) || CVPixelBufferGetPlaneCount(source) != 2) {
-    s.Report("format " + FourCc(input) + " non pris en charge");
+    s.Report("format " + FourCc(input) + " not supported");
     return nullptr;
   }
   const int width = static_cast<int>(CVPixelBufferGetWidth(source));
@@ -424,7 +422,7 @@ CVPixelBufferRef VideoArtifactFilter::Process(CVPixelBufferRef source,
   const size_t chroma_height = CVPixelBufferGetHeightOfPlane(source, 1);
   if (!s.PrepareBuffers(width, height, output, chroma_width,
                         chroma_height)) {
-    s.Report("mémoire insuffisante pour " + Size(width, height));
+    s.Report("not enough memory for " + Size(width, height));
     return nullptr;
   }
   CVPixelBufferRef destination = nullptr;
@@ -462,7 +460,7 @@ CVPixelBufferRef VideoArtifactFilter::Process(CVPixelBufferRef source,
         !in_chroma.Create(s.cache, source, 1, input_ten_bit, false) ||
         !out_luma.Create(s.cache, destination, 0, output_ten_bit, true) ||
         !out_chroma.Create(s.cache, destination, 1, output_ten_bit, true)) {
-      error_text = "textures indisponibles";
+      error_text = "textures unavailable";
     } else {
       @autoreleasepool {
         id<MTLCommandBuffer> commands = [s.queue commandBuffer];
@@ -499,7 +497,7 @@ CVPixelBufferRef VideoArtifactFilter::Process(CVPixelBufferRef source,
         if (commands.status == MTLCommandBufferStatusCompleted) {
           ok = true;
         } else {
-          error_text = "erreur GPU (" + Describe(commands.error) + ")";
+          error_text = "GPU error (" + Describe(commands.error) + ")";
         }
       }
     }
@@ -523,9 +521,9 @@ CVPixelBufferRef VideoArtifactFilter::Process(CVPixelBufferRef source,
 
   if (!s.MeasureSpeed(elapsed_ms, presentation_time)) {
     s.too_slow = true;
-    const std::string why = "arrêté, trop lent (" + Decimal(s.average_ms) +
-                            " ms/image pour " +
-                            Decimal(s.frame_interval_ms) + " ms entre images)";
+    const std::string why = "stopped, too slow (" + Decimal(s.average_ms) +
+                            " ms/frame for " +
+                            Decimal(s.frame_interval_ms) + " ms between frames)";
     SB_LOG(INFO) << "TizenTube cleanup: " << why;
     s.Report(why);
     // This frame is done: show it.

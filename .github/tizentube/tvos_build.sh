@@ -5,7 +5,7 @@
 #
 # The app is built unsigned (ios_enable_code_signing = false): a free Apple
 # account can only sign on the user's own Mac, see
-# .github/tizentube/tvos/installer-apple-tv.sh.
+# .github/tizentube/tvos/install-apple-tv.sh.
 #
 # Writes "done=true|false" to $GITHUB_OUTPUT.
 set -euo pipefail

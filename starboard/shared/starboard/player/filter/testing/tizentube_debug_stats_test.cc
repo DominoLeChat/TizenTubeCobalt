@@ -32,7 +32,7 @@ bool Contains(const std::string& text, const std::string& part) {
 TEST(TizenTubeDebugStatsTest, EscapesJson) {
   EXPECT_EQ(TizenTubeDebugStats::EscapeJson("a\"b\\c\nd\x01"),
             "a\\\"b\\\\c\\nd\\u0001");
-  EXPECT_EQ(TizenTubeDebugStats::EscapeJson("Désactivé"), "Désactivé");
+  EXPECT_EQ(TizenTubeDebugStats::EscapeJson("1920×1080 · 3 µs"), "1920×1080 · 3 µs");
 }
 
 TEST(TizenTubeDebugStatsTest, ConvertsToDbfs) {
@@ -95,9 +95,9 @@ TEST(TizenTubeDebugStatsTest, ReportsMediaStateAndResetsLevels) {
   TizenTubeDebugStats::ReportVideoUpscale("");
 
   EXPECT_FALSE(Contains(TizenTubeDebugStats::ToJson(""), "cleanup"));
-  TizenTubeDebugStats::ReportVideoCleanup("moyen · 1920×1080 en 10 bits");
+  TizenTubeDebugStats::ReportVideoCleanup("medium · 1920×1080 in 10 bits");
   EXPECT_TRUE(Contains(TizenTubeDebugStats::ToJson(""),
-                       "\"cleanup\":\"moyen · 1920×1080 en 10 bits\""));
+                       "\"cleanup\":\"medium · 1920×1080 in 10 bits\""));
   TizenTubeDebugStats::ReportVideoCleanup("");
   TizenTubeDebugStats::SetEnabled(false);
 }
@@ -218,16 +218,16 @@ TEST(TizenTubeDebugStatsTest, DescribesAacProfiles) {
 TEST(TizenTubeDebugStatsTest, DescribesOpusPackets) {
   // Configuration 31 (CELT, fullband, 20 ms), stereo.
   EXPECT_EQ(TizenTubeDebugStats::DescribeOpusToc(31 << 3 | 4),
-            "CELT, bande 20 kHz, trames de 20 ms, stéréo");
+            "CELT, band 20 kHz, 20 ms frames, stereo");
   // Configuration 16 (CELT, narrowband, 2.5 ms), mono.
   EXPECT_EQ(TizenTubeDebugStats::DescribeOpusToc(16 << 3),
-            "CELT, bande 4 kHz, trames de 2,5 ms, mono");
+            "CELT, band 4 kHz, 2.5 ms frames, mono");
   // Configuration 13 (hybrid, super wideband, 20 ms).
   EXPECT_EQ(TizenTubeDebugStats::DescribeOpusToc(13 << 3 | 4),
-            "hybride, bande 12 kHz, trames de 20 ms, stéréo");
+            "hybrid, band 12 kHz, 20 ms frames, stereo");
   // Configuration 10 (SILK, wideband, 40 ms).
   EXPECT_EQ(TizenTubeDebugStats::DescribeOpusToc(10 << 3),
-            "SILK (voix), bande 8 kHz, trames de 40 ms, mono");
+            "SILK (voice), band 8 kHz, 40 ms frames, mono");
 }
 
 // Stereo noise made of sines every 97 Hz up to |top_hz|.
