@@ -86,6 +86,12 @@ function run(opts) {
       streamingData: {adaptiveFormats: opts.formats || audioFormats()},
     })) + ')', sandbox);
   }
+  for (const next of opts.nextVideos || []) {
+    vm.runInContext('JSON.parse(' + JSON.stringify(JSON.stringify({
+      videoDetails: {videoId: next.id},
+      streamingData: {adaptiveFormats: next.formats},
+    })) + ')', sandbox);
+  }
   for (const url of opts.requests || []) {
     const xhr = new window.XMLHttpRequest();
     xhr.open('POST', url);
@@ -243,6 +249,23 @@ test('video offer: nothing better, no warning', () => {
   assert.ok(offered, text(lines));
   assert.notStrictEqual(offered[1], WARN);
   assert.doesNotMatch(text(lines), /best resolution/);
+});
+
+test('video offer: the next video asked in advance is not the played one', () => {
+  const played = audioFormats().concat([
+    {itag: 137, mimeType: 'video/mp4; codecs="avc1.640028"', bitrate: 4000000,
+     width: 1920, height: 1080, fps: 30, qualityLabel: '1080p'},
+  ]);
+  const next = audioFormats().concat([
+    {itag: 315, mimeType: 'video/webm; codecs="vp9"', bitrate: 25000000,
+     width: 3840, height: 2160, fps: 60, qualityLabel: '2160p60'},
+    {itag: 299, mimeType: 'video/mp4; codecs="avc1.64002a"', bitrate: 5000000,
+     width: 1920, height: 1080, fps: 60, qualityLabel: '1080p60'},
+  ]);
+  const player = {getVideoData: () => ({video_id: 'abc'})};
+  const {lines} = run({formats: played, player,
+                       nextVideos: [{id: 'next', formats: next}]});
+  assert.doesNotMatch(text(lines), /best resolution|315/);
 });
 
 test('the picture cleanup status is shown', () => {
