@@ -80,6 +80,7 @@ static_library("filter_based_player_sources") {
     "//starboard/shared/starboard/player/filter/video_renderer_impl_internal.h",
     "//starboard/shared/starboard/player/filter/video_renderer_internal.h",
     "//starboard/shared/starboard/player/filter/video_renderer_sink.h",
+    "//starboard/shared/starboard/player/filter/video_cleanup_speed.h",
     "//starboard/shared/starboard/player/filter/video_upscale_settings.cc",
     "//starboard/shared/starboard/player/filter/video_upscale_settings.h",
     "//starboard/shared/starboard/player/filter/wsola_internal.cc",

@@ -79,6 +79,13 @@ public class VideoSurfaceTexture extends SurfaceTexture {
     super.updateTexImage();
   }
 
+  // The frame's timestamp, in nanoseconds: the render time MediaCodec was
+  // given in releaseOutputBuffer().
+  @CalledByNative
+  public long getTimestampNs() {
+    return super.getTimestamp();
+  }
+
   @CalledByNative
   public @JniType("std::array<float, 16>") float[] getTransformMatrix() {
     super.getTransformMatrix(mTransformMatrix);

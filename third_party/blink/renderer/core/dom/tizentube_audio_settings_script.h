@@ -285,15 +285,21 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     ]);
   }
 
-  // "Picture cleanup": only where the app sees the decoded frames
-  // (Apple TV), the same platforms as the video upscaler.
+  // "Picture cleanup": only where the app can filter the decoded frames
+  // (Apple TV, Android TV). Builds before 2.6 only had it on Apple TV,
+  // where the video upscaler is supported.
   var VIDEO_CLEANUP = 'ttcVideoCleanup';
   var CLEANUP_LEVELS = STRENGTHS;
   function videoCleanupSupported() {
     var bridge = window.h5vcc && window.h5vcc.tizentube;
     try {
-      return !!bridge && typeof bridge.SetVideoCleanup === 'function' &&
-             typeof bridge.IsVideoUpscaleSupported === 'function' &&
+      if (!bridge || typeof bridge.SetVideoCleanup !== 'function') {
+        return false;
+      }
+      if (typeof bridge.IsVideoCleanupSupported === 'function') {
+        return bridge.IsVideoCleanupSupported() === true;
+      }
+      return typeof bridge.IsVideoUpscaleSupported === 'function' &&
              bridge.IsVideoUpscaleSupported() === true;
     } catch (e) {
       return false;

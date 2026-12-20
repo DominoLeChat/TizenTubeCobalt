@@ -18,6 +18,7 @@
 #include <jni.h>
 
 #include <array>
+#include <cstdint>
 
 #include "base/memory/raw_ref.h"
 #include "starboard/common/log.h"
@@ -60,6 +61,10 @@ class VideoSurfaceTextureBridge {
 
   static void UpdateTexImage(JNIEnv* env,
                              const jni_zero::JavaRef<jobject>& surface_texture);
+  // Timestamp of the texture's current frame, in nanoseconds.
+  static int64_t GetTimestampNs(
+      JNIEnv* env,
+      const jni_zero::JavaRef<jobject>& surface_texture);
   static std::array<float, 16> GetTransformMatrix(
       JNIEnv* env,
       const jni_zero::JavaRef<jobject>& surface_texture);

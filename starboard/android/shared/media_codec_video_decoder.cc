@@ -46,6 +46,7 @@
 #include "starboard/shared/starboard/media/media_tracing.h"
 #include "starboard/shared/starboard/media/mime_type.h"
 #include "starboard/shared/starboard/player/filter/tizentube_debug_stats.h"
+#include "starboard/shared/starboard/player/filter/video_upscale_settings.h"
 #include "starboard/shared/starboard/player/filter/video_frame_internal.h"
 #include "third_party/jni_zero/jni_zero.h"
 
@@ -129,6 +130,10 @@ constexpr int kVideoFrameTrackerMargin = 100;
 constexpr int kVideoFrameTrackerCapacityWithoutBackpressureFix = 3'000;
 
 const int kFpsGuesstimateRequiredInputBufferCount = 3;
+
+// TizenTube picture cleanup: compression artifacts matter most at low
+// definitions, and the filter must keep up on the TV's GPU.
+constexpr int kMaxVideoCleanupHeight = 1440;
 
 void StubDrmSessionUpdateRequestFunc(SbDrmSystem drm_system,
                                      void* context,
@@ -787,6 +792,41 @@ void MediaCodecVideoDecoder::OnFrameAvailable() {
   has_new_texture_available_.store(true);
 }
 
+void MediaCodecVideoDecoder::MaybeStartVideoCleanup(
+    JNIEnv* env,
+    const VideoStreamInfo& video_stream_info,
+    jni_zero::ScopedJavaLocalRef<jobject>* j_output_surface) {
+  SB_DCHECK(!video_cleanup_);
+  if (GetVideoCleanupLevel() <= 0) {
+    return;
+  }
+  const int width = video_stream_info.frame_size.width;
+  const int height = video_stream_info.frame_size.height;
+  std::string why_not;
+  if (tunnel_mode_audio_session_id_) {
+    why_not = "not in tunnel mode";
+  } else if (drm_system_) {
+    why_not = "not for protected videos";
+  } else if (color_metadata_ ||
+             !IsIdentity(video_stream_info.color_metadata)) {
+    why_not = "not for HDR (picture kept as is)";
+  } else if (height > kMaxVideoCleanupHeight) {
+    why_not = "not above 1440p (" + std::to_string(width) + "×" +
+              std::to_string(height) + ")";
+  }
+  if (why_not.empty()) {
+    video_cleanup_ = VideoCleanupGl::Create(env, *j_output_surface, width,
+                                            height, &why_not);
+  }
+  if (!video_cleanup_) {
+    SB_LOG(INFO) << "TizenTube cleanup: " << why_not;
+    TizenTubeDebugStats::ReportVideoCleanup(why_not);
+    return;
+  }
+  *j_output_surface = jni_zero::ScopedJavaLocalRef<jobject>(
+      env, video_cleanup_->input_surface().obj());
+}
+
 Result<void> MediaCodecVideoDecoder::InitializeCodec(
     const VideoStreamInfo& video_stream_info) {
   SB_CHECK(BelongsToCurrentThread());
@@ -836,6 +876,7 @@ Result<void> MediaCodecVideoDecoder::InitializeCodec(
       }
       if (j_output_surface) {
         owns_video_surface_ = true;
+        MaybeStartVideoCleanup(env, video_stream_info, &j_output_surface);
       }
     } break;
     case kSbPlayerOutputModeDecodeToTexture: {
@@ -932,6 +973,12 @@ Result<void> MediaCodecVideoDecoder::InitializeCodec(
 
 void MediaCodecVideoDecoder::TeardownCodec() {
   SB_CHECK(BelongsToCurrentThread());
+  if (video_cleanup_) {
+    // MediaCodec stops writing into the cleanup's surface first, and the
+    // cleanup stops drawing into the video surface before it is released.
+    media_decoder_.reset();
+    video_cleanup_.reset();
+  }
   if (owns_video_surface_) {
     ReleaseVideoSurface();
     owns_video_surface_ = false;
@@ -1094,6 +1141,10 @@ void MediaCodecVideoDecoder::RefreshOutputFormat(
 
   // Record the latest dimensions of the decoded input.
   frame_sizes_.push_back(*output_size);
+  if (video_cleanup_) {
+    video_cleanup_->SetFrameSize(output_size->display_size.width,
+                                 output_size->display_size.height);
+  }
 
   if (tunnel_mode_audio_session_id_) {
     return;

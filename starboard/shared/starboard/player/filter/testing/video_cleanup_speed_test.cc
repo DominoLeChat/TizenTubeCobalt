@@ -1,0 +1,99 @@
+// Copyright 2026 The TizenTube Cobalt Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "starboard/shared/starboard/player/filter/video_cleanup_speed.h"
+
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace starboard {
+namespace {
+
+// Feeds |count| frames 40 ms apart (25 fps), each taking |ms|.
+std::string Feed(VideoCleanupSpeed* speed, int count, double ms,
+                 int64_t* time_us) {
+  std::string last;
+  for (int i = 0; i < count; ++i) {
+    std::string change = speed->OnFrame(ms, ms * 0.9, *time_us);
+    if (!change.empty()) {
+      last = change;
+    }
+    *time_us += 40'000;
+  }
+  return last;
+}
+
+TEST(VideoCleanupSpeedTest, FastEnoughKeepsTheLevel) {
+  VideoCleanupSpeed speed;
+  speed.Start(2);
+  int64_t time = 0;
+  EXPECT_EQ(Feed(&speed, 200, 25.0, &time), "");
+  EXPECT_EQ(speed.active_level(), 2);
+  EXPECT_EQ(speed.Status("1920×1080"),
+            "medium · 1920×1080 (25.0 ms/frame, GPU 22.5 ms)");
+}
+
+TEST(VideoCleanupSpeedTest, WarmupFramesAreNotCounted) {
+  VideoCleanupSpeed speed;
+  speed.Start(2);
+  int64_t time = 0;
+  // Very slow at first (GPU warming up), then fast.
+  Feed(&speed, VideoCleanupSpeed::kWarmupFrames, 200.0, &time);
+  EXPECT_EQ(Feed(&speed, 100, 10.0, &time), "");
+  EXPECT_EQ(speed.active_level(), 2);
+}
+
+TEST(VideoCleanupSpeedTest, TooSlowGoesOneLevelLighterThenStops) {
+  VideoCleanupSpeed speed;
+  speed.Start(3);
+  int64_t time = 0;
+  EXPECT_EQ(Feed(&speed, 60, 35.0, &time),
+            "lowered to medium, too slow (35.0 ms/frame for 40.0 ms between "
+            "frames)");
+  EXPECT_EQ(speed.active_level(), 2);
+  EXPECT_TRUE(speed.lowered());
+  EXPECT_EQ(Feed(&speed, 60, 35.0, &time).rfind("lowered to light", 0), 0u);
+  EXPECT_EQ(Feed(&speed, 60, 35.0, &time).rfind("stopped, too slow", 0), 0u);
+  EXPECT_TRUE(speed.stopped());
+  EXPECT_EQ(speed.active_level(), 0);
+  // Stopped: nothing more to say.
+  EXPECT_EQ(Feed(&speed, 100, 35.0, &time), "");
+  // A new stream starts again at the chosen level.
+  speed.Start(3);
+  EXPECT_EQ(speed.active_level(), 3);
+  EXPECT_FALSE(speed.lowered());
+}
+
+TEST(VideoCleanupSpeedTest, LoweredStatusSaysSo) {
+  VideoCleanupSpeed speed;
+  speed.Start(3);
+  int64_t time = 0;
+  Feed(&speed, 60, 35.0, &time);
+  Feed(&speed, 30, 20.0, &time);
+  EXPECT_EQ(speed.Status("1920×1080"),
+            "medium · 1920×1080 (20.0 ms/frame, GPU 18.0 ms), lowered from "
+            "strong to keep up");
+}
+
+TEST(VideoCleanupSpeedTest, SeeksDoNotCountAsFrameIntervals) {
+  VideoCleanupSpeed speed;
+  speed.Start(2);
+  int64_t time = 0;
+  Feed(&speed, 30, 25.0, &time);
+  time += 60'000'000;  // A seek one minute later.
+  EXPECT_EQ(Feed(&speed, 100, 25.0, &time), "");
+  EXPECT_EQ(speed.active_level(), 2);
+}
+
+}  // namespace
+}  // namespace starboard

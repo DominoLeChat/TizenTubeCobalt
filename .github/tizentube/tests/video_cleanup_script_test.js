@@ -1,7 +1,8 @@
 // Tests for the "Picture cleanup" part of the settings script
 // (third_party/blink/renderer/core/dom/tizentube_audio_settings_script.h):
 // the level sent to h5vcc.tizentube.SetVideoCleanup, the settings entry and
-// the player shortcut, on Apple TV only; labels in English, or in French when
+// the player shortcut, on Apple TV and Android TV (not on builds before 2.6
+// on Android TV, which can't clean the picture); labels in English, or in French when
 // YouTube's interface is in French.
 //
 //   node .github/tizentube/tests/video_cleanup_script_test.js
@@ -15,23 +16,30 @@ const header = fs.readFileSync(path.join(__dirname,
     '../../../third_party/blink/renderer/core/dom/tizentube_audio_settings_script.h'), 'utf8');
 const js = header.split('R"JS(')[1].split(')JS"')[0];
 
-function run(storedConfig, appleTv, hl) {
+// |platform|: 'tvos', 'android', or 'android-old' (a build before 2.6,
+// without IsVideoCleanupSupported()).
+function run(storedConfig, platform, hl) {
+  const appleTv = platform === 'tvos';
   const intervals = [];
   const cleanup = [];
   const storage = {};
   if (storedConfig) storage['ytaf-configuration'] = JSON.stringify(storedConfig);
   const resolved = [];
   const app = { instance: { resolveCommand(command) { resolved.push(command); return true; } } };
+  const bridge = {
+    SetAudioEnhancement() {},
+    SetVideoUpscale() {},
+    IsVideoUpscaleSupported() { return appleTv; },
+    SetVideoCleanup(level) { cleanup.push(level); },
+  };
+  if (platform !== 'android-old') {
+    bridge.IsVideoCleanupSupported = () => true;
+  }
   const window = {
     yt: hl ? { config_: { HL: hl } } : undefined,
     localStorage: storage,
     _yttv: { app },
-    h5vcc: { tizentube: {
-      SetAudioEnhancement() {},
-      SetVideoUpscale() {},
-      IsVideoUpscaleSupported() { return appleTv; },
-      SetVideoCleanup(level) { cleanup.push(level); },
-    } },
+    h5vcc: { tizentube: bridge },
   };
   const context = {
     window, JSON: { parse: JSON.parse, stringify: JSON.stringify },
@@ -72,7 +80,7 @@ function title(item) {
 
 // Apple TV, fresh install: medium, sent at start; a change is sent once.
 {
-  const page = run(null, true);
+  const page = run(null, 'tvos');
   assert.deepStrictEqual(page.cleanup, [2]);
   const config = JSON.parse(page.storage['ytaf-configuration']);
   assert.strictEqual(config.ttcVideoCleanup, 2);
@@ -90,7 +98,7 @@ function title(item) {
 // An existing configuration keeps its other settings and gets the level.
 {
   const page = run({ ttcAudioEnabled: true, ttcAudioDefaultsVersion: 4,
-                     ttcAudioBassDb: 6 }, true);
+                     ttcAudioBassDb: 6 }, 'tvos');
   const config = JSON.parse(page.storage['ytaf-configuration']);
   assert.strictEqual(config.ttcAudioBassDb, 6);
   assert.strictEqual(config.ttcVideoCleanup, 2);
@@ -102,7 +110,8 @@ for (const [hl, cleanupTitle, audioTitle, light] of [
     [undefined, 'Picture cleanup', 'Sound enhancement', 'Light'],
     ['en-GB', 'Picture cleanup', 'Sound enhancement', 'Light'],
     ['fr', "Nettoyage de l'image", 'Amélioration du son', 'Léger']]) {
-  const page = run({ ttcAudioDefaultsVersion: 4, ttcVideoCleanup: 1 }, true, hl);
+  const page = run({ ttcAudioDefaultsVersion: 4, ttcVideoCleanup: 1 },
+                   hl === 'fr' ? 'android' : 'tvos', hl);
   const category = settingsPage(page)[0].settingCategoryCollectionRenderer;
   const entry = category.items.find((i) => title(i) === cleanupTitle);
   assert.ok(entry, 'settings entry ' + hl);
@@ -124,9 +133,15 @@ for (const [hl, cleanupTitle, audioTitle, light] of [
   assert.strictEqual(again.filter((i) => title(i) === cleanupTitle).length, 1);
 }
 
-// Android TV: nothing sent, no entry, no shortcut.
+// Android TV 2.6 and later: the level is sent.
 {
-  const page = run(null, false);
+  const page = run(null, 'android');
+  assert.deepStrictEqual(page.cleanup, [2]);
+}
+
+// Android TV before 2.6: nothing sent, no entry, no shortcut.
+{
+  const page = run(null, 'android-old');
   assert.deepStrictEqual(page.cleanup, []);
   const category = settingsPage(page)[0].settingCategoryCollectionRenderer;
   assert.ok(!category.items.some((i) => title(i) === 'Picture cleanup'));

@@ -21,7 +21,7 @@ It is built on [Cobalt](https://cobalt.dev), the lightweight HTML5 runtime that 
 - ⏭️ **Speed control**, from the player.
 - 🔊 **Sound enhancement**: 10-band equalizer with presets, bass modes, dynamics, crossfeed and an AI upscaler that restores the treble lost to compression.
 - 🔍 **Video upscale**, always on: Apple's AI super-resolution on Apple TV. On Android TV, use the device's own (SHIELD TV: "AI upscaling" in the system settings).
-- 🧽 **Picture cleanup** (Apple TV): smooths compression blocks, banding and shimmering on low-bitrate videos.
+- 🧽 **Picture cleanup** (Apple TV and Android TV): smooths compression blocks, banding and shimmering on low-bitrate videos.
 - 🏷️ **4K / 8K / HDR badges** on thumbnails, next to the views and date.
 - 🏠 **Home screen**: recommendations on Android TV (age-restricted videos filtered out), TizenTube image in the Apple TV Top Shelf.
 - ⏯️ **Now Playing**: title, channel and picture shown by the system, Control Center and Home Assistant, with remote control.

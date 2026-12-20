@@ -1,0 +1,155 @@
+// Copyright 2026 The TizenTube Cobalt Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// TizenTube "Picture cleanup": keeps the filter's cost under the time between
+// two frames. Fed with each frame's processing time; when the average is too
+// high it goes one level lighter (Strong -> Medium -> Light), and below Light
+// it stops. Not thread-safe: used by the thread that filters the frames.
+
+#ifndef STARBOARD_SHARED_STARBOARD_PLAYER_FILTER_VIDEO_CLEANUP_SPEED_H_
+#define STARBOARD_SHARED_STARBOARD_PLAYER_FILTER_VIDEO_CLEANUP_SPEED_H_
+
+#include <cstdint>
+#include <cstdio>
+#include <string>
+
+namespace starboard {
+
+class VideoCleanupSpeed {
+ public:
+  // Share of the time between two frames the filter may take, on average.
+  static constexpr double kMaxShareOfFrameTime = 0.75;
+  // Frames measured before deciding it is too slow.
+  static constexpr int kFramesBeforeSpeedCheck = 60;
+  // The first frames are slow (GPU clocks and caches warming up).
+  static constexpr int kWarmupFrames = 10;
+  // The status is refreshed every this many frames.
+  static constexpr int kStatusRefreshFrames = 30;
+
+  static const char* LevelName(int level) {
+    static const char* const kNames[] = {"off", "light", "medium", "strong"};
+    return kNames[level < 0 ? 0 : level > 3 ? 3 : level];
+  }
+
+  static std::string Decimal(double value) {
+    char text[32];
+    snprintf(text, sizeof(text), "%.1f", value);
+    return text;
+  }
+
+  // A new stream, or a new level chosen by the user.
+  void Start(int level) {
+    level_ = level;
+    active_level_ = level;
+    lowered_from_.clear();
+    stopped_ = false;
+    frame_interval_ms_ = 0;
+    last_timestamp_us_ = -1;
+    Restart();
+  }
+
+  int level() const { return level_; }
+  // The level used now: lower than level() once lowered, 0 once stopped.
+  int active_level() const { return stopped_ ? 0 : active_level_; }
+  bool stopped() const { return stopped_; }
+  bool lowered() const { return !lowered_from_.empty(); }
+  int frames() const { return frames_; }
+  double average_ms() const { return average_ms_; }
+
+  // One frame took |elapsed_ms| (|gpu_ms| of GPU time, 0 if unknown).
+  // |timestamp_us| is its presentation time. Returns the status to show
+  // when the level changes (lowered or stopped), else an empty string.
+  std::string OnFrame(double elapsed_ms, double gpu_ms, int64_t timestamp_us) {
+    if (stopped_) {
+      return std::string();
+    }
+    frames_++;
+    if (frames_ > kWarmupFrames) {
+      const bool first = frames_ == kWarmupFrames + 1;
+      average_ms_ = first ? elapsed_ms : average_ms_ * 0.95 + elapsed_ms * 0.05;
+      gpu_ms_ = first ? gpu_ms : gpu_ms_ * 0.95 + gpu_ms * 0.05;
+    }
+    if (last_timestamp_us_ >= 0 && timestamp_us >= 0) {
+      const double interval = (timestamp_us - last_timestamp_us_) / 1000.0;
+      // Ignores seeks and gaps.
+      if (interval > 0 && interval < 200) {
+        frame_interval_ms_ = frame_interval_ms_ == 0
+                                 ? interval
+                                 : frame_interval_ms_ * 0.95 + interval * 0.05;
+      }
+    }
+    last_timestamp_us_ = timestamp_us;
+    if (frames_ < kFramesBeforeSpeedCheck || frame_interval_ms_ <= 0 ||
+        average_ms_ <= frame_interval_ms_ * kMaxShareOfFrameTime) {
+      return std::string();
+    }
+    const std::string why = "too slow (" + Decimal(average_ms_) +
+                            " ms/frame for " + Decimal(frame_interval_ms_) +
+                            " ms between frames)";
+    if (active_level_ > 1) {
+      if (lowered_from_.empty()) {
+        lowered_from_ = LevelName(active_level_);
+      }
+      active_level_--;
+      Restart();
+      return "lowered to " + std::string(LevelName(active_level_)) + ", " +
+             why;
+    }
+    stopped_ = true;
+    return "stopped, " + why;
+  }
+
+  // True when the running status should be shown again.
+  bool ShouldRefreshStatus() const {
+    return !stopped_ && ((frames_ == 1 && lowered_from_.empty()) ||
+                         frames_ % kStatusRefreshFrames == 0);
+  }
+
+  // "<level> · <what> (x ms/frame, GPU y ms)[, lowered from <level> ...]".
+  std::string Status(const std::string& what) const {
+    std::string status = std::string(LevelName(active_level_)) + " · " + what;
+    if (frames_ > kWarmupFrames) {
+      status += " (" + Decimal(average_ms_) + " ms/frame";
+      if (gpu_ms_ > 0) {
+        status += ", GPU " + Decimal(gpu_ms_) + " ms";
+      }
+      status += ")";
+    }
+    if (!lowered_from_.empty()) {
+      status += ", lowered from " + lowered_from_ + " to keep up";
+    }
+    return status;
+  }
+
+ private:
+  void Restart() {
+    frames_ = 0;
+    average_ms_ = 0;
+    gpu_ms_ = 0;
+  }
+
+  int level_ = -1;
+  int active_level_ = -1;
+  std::string lowered_from_;
+  bool stopped_ = false;
+  int frames_ = 0;
+  double average_ms_ = 0;
+  double gpu_ms_ = 0;
+  double frame_interval_ms_ = 0;
+  int64_t last_timestamp_us_ = -1;
+};
+
+}  // namespace starboard
+
+#endif  // STARBOARD_SHARED_STARBOARD_PLAYER_FILTER_VIDEO_CLEANUP_SPEED_H_

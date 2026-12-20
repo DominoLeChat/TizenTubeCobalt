@@ -257,6 +257,9 @@ static_library("starboard_platform") {
     "video_frame_tracker.h",
     "video_max_video_input_size.cc",
     "video_max_video_input_size.h",
+    "video_cleanup_gl.cc",
+    "video_cleanup_gl.h",
+    "video_cleanup_gl_shaders.h",
     "video_max_video_resolution.cc",
     "video_max_video_resolution.h",
     "video_render_algorithm_android.cc",
@@ -266,6 +269,7 @@ static_library("starboard_platform") {
     "video_surface_view.cc",
     "video_surface_view.h",
     "video_window.cc",
+    "//starboard/tvos/shared/media/video_artifact_filter_params.h",
     "video_window.h",
 
     #"window_create.cc",
