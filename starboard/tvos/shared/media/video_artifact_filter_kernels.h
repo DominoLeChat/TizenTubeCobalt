@@ -122,7 +122,8 @@ static inline float2 ttc_quantize(float2 v, float n, float top) {
 }
 
 // Pass 1, luma: edge-preserving smoothing, 5x5. |source| is the decoded
-// plane, |smoothed| a 32-bit float texture in code units.
+// plane, |smoothed| a 16-bit float texture in code units (whole codes stay
+// exact).
 static inline void ttc_smooth_y(texture2d<float, access::read> source,
                                 texture2d<float, access::write> smoothed,
                                 constant TTCArtifactParams& p, uint2 gid) {

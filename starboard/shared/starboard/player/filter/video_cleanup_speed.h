@@ -14,8 +14,11 @@
 
 // TizenTube "Picture cleanup": keeps the filter's cost under the time between
 // two frames. Fed with each frame's processing time; when the average is too
-// high it goes one level lighter (Strong -> Medium -> Light), and below Light
-// it stops. Not thread-safe: used by the thread that filters the frames.
+// high it goes one level lighter (Strong -> Medium -> Light). It never turns
+// the cleanup off: at Light it keeps running and says it is too slow (the
+// frames still arrive in time as long as decoding plus cleanup fit in the
+// time between two frames). Not thread-safe: used by the thread that filters
+// the frames.
 
 #ifndef STARBOARD_SHARED_STARBOARD_PLAYER_FILTER_VIDEO_CLEANUP_SPEED_H_
 #define STARBOARD_SHARED_STARBOARD_PLAYER_FILTER_VIDEO_CLEANUP_SPEED_H_
@@ -28,8 +31,9 @@ namespace starboard {
 
 class VideoCleanupSpeed {
  public:
-  // Share of the time between two frames the filter may take, on average.
-  static constexpr double kMaxShareOfFrameTime = 0.75;
+  // Share of the time between two frames the filter may take, on average,
+  // leaving the rest for decoding.
+  static constexpr double kMaxShareOfFrameTime = 0.9;
   // Frames measured before deciding it is too slow.
   static constexpr int kFramesBeforeSpeedCheck = 60;
   // The first frames are slow (GPU clocks and caches warming up).
@@ -53,25 +57,27 @@ class VideoCleanupSpeed {
     level_ = level;
     active_level_ = level;
     lowered_from_.clear();
-    stopped_ = false;
+    too_slow_ = false;
     frame_interval_ms_ = 0;
     last_timestamp_us_ = -1;
     Restart();
   }
 
   int level() const { return level_; }
-  // The level used now: lower than level() once lowered, 0 once stopped.
-  int active_level() const { return stopped_ ? 0 : active_level_; }
-  bool stopped() const { return stopped_; }
+  // The level used now: lower than level() once lowered.
+  int active_level() const { return active_level_; }
+  // Still too slow at the lightest level.
+  bool too_slow() const { return too_slow_; }
   bool lowered() const { return !lowered_from_.empty(); }
   int frames() const { return frames_; }
   double average_ms() const { return average_ms_; }
 
   // One frame took |elapsed_ms| (|gpu_ms| of GPU time, 0 if unknown).
   // |timestamp_us| is its presentation time. Returns the status to show
-  // when the level changes (lowered or stopped), else an empty string.
+  // when the level is lowered, or when it is still too slow at the lightest
+  // level (once), else an empty string.
   std::string OnFrame(double elapsed_ms, double gpu_ms, int64_t timestamp_us) {
-    if (stopped_) {
+    if (active_level_ <= 0) {
       return std::string();
     }
     frames_++;
@@ -90,13 +96,16 @@ class VideoCleanupSpeed {
       }
     }
     last_timestamp_us_ = timestamp_us;
-    if (frames_ < kFramesBeforeSpeedCheck || frame_interval_ms_ <= 0 ||
+    if (too_slow_ || frames_ < kFramesBeforeSpeedCheck ||
+        frame_interval_ms_ <= 0 ||
         average_ms_ <= frame_interval_ms_ * kMaxShareOfFrameTime) {
       return std::string();
     }
-    const std::string why = "too slow (" + Decimal(average_ms_) +
-                            " ms/frame for " + Decimal(frame_interval_ms_) +
-                            " ms between frames)";
+    std::string why = "too slow (" + Decimal(average_ms_) + " ms/frame";
+    if (gpu_ms_ > 0) {
+      why += ", GPU " + Decimal(gpu_ms_) + " ms";
+    }
+    why += ", for " + Decimal(frame_interval_ms_) + " ms between frames)";
     if (active_level_ > 1) {
       if (lowered_from_.empty()) {
         lowered_from_ = LevelName(active_level_);
@@ -106,14 +115,14 @@ class VideoCleanupSpeed {
       return "lowered to " + std::string(LevelName(active_level_)) + ", " +
              why;
     }
-    stopped_ = true;
-    return "stopped, " + why;
+    too_slow_ = true;
+    return std::string(LevelName(active_level_)) + ", still " + why;
   }
 
   // True when the running status should be shown again.
   bool ShouldRefreshStatus() const {
-    return !stopped_ && ((frames_ == 1 && lowered_from_.empty()) ||
-                         frames_ % kStatusRefreshFrames == 0);
+    return !too_slow_ && ((frames_ == 1 && lowered_from_.empty()) ||
+                          frames_ % kStatusRefreshFrames == 0);
   }
 
   // "<level> · <what> (x ms/frame, GPU y ms)[, lowered from <level> ...]".
@@ -142,7 +151,7 @@ class VideoCleanupSpeed {
   int level_ = -1;
   int active_level_ = -1;
   std::string lowered_from_;
-  bool stopped_ = false;
+  bool too_slow_ = false;
   int frames_ = 0;
   double average_ms_ = 0;
   double gpu_ms_ = 0;

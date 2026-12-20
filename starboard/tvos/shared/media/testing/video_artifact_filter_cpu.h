@@ -79,6 +79,10 @@ inline void RunCpuFilter(CpuFrame& in, CpuFrame& out, int level,
   Plane smooth_y(in.y.width, in.y.height, 1);
   Plane smooth_uv(in.uv.width, in.uv.height, 2);
   Plane guide(in.uv.width, in.uv.height, 1);
+  // The work textures are 16-bit floats on the device.
+  smooth_y.half_float = true;
+  smooth_uv.half_float = true;
+  guide.half_float = true;
   for (int y = 0; y < in.uv.height; y++) {
     for (int x = 0; x < in.uv.width; x++) {
       ttc_guide(&in.y, &guide, chroma, uint2(uint(x), uint(y)));

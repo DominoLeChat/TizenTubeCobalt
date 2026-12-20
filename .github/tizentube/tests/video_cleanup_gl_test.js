@@ -114,8 +114,9 @@ function runInPage({sources, width, height, pixels, params, copy}) {
     const p = program(sources.sourceHeader + sources.common + sources.copy);
     draw(p, source, {u_source: 0, u_transform: identity}, target(output));
   } else {
-    const ycc = texture(gl.RGBA32F, gl.RGBA, gl.FLOAT, null);
-    const smoothed = texture(gl.RGBA32F, gl.RGBA, gl.FLOAT, null);
+    // RGBA16F, as on the device.
+    const ycc = texture(gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, null);
+    const smoothed = texture(gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, null);
     draw(program(sources.sourceHeader + sources.common + sources.convert),
          source, {u_source: 0, u_transform: identity}, target(ycc));
     draw(program(sources.header + sources.common + sources.smooth), ycc,

@@ -25,6 +25,7 @@
 
 #include "starboard/common/log.h"
 #include "starboard/shared/starboard/player/filter/tizentube_debug_stats.h"
+#include "starboard/shared/starboard/player/filter/video_cleanup_speed.h"
 #include "starboard/shared/starboard/player/filter/video_upscale_settings.h"
 #include "starboard/tvos/shared/media/video_artifact_filter_kernels.h"
 #include "starboard/tvos/shared/media/video_artifact_filter_params.h"
@@ -33,16 +34,8 @@ namespace starboard {
 
 namespace {
 
-// The filter has to keep up with the video, with room left for the
-// upscaler: when it takes more than this share of the time between two
-// frames, on average, it goes one level lighter (off below the lightest).
-constexpr double kMaxShareOfFrameTime = 0.75;
-// Frames measured before deciding it is too slow.
-constexpr int kFramesBeforeSpeedCheck = 60;
-// The first frames are slow (GPU clocks and caches warming up): not counted.
-constexpr int kWarmupFrames = 10;
-// The status shown in the debug overlay is refreshed every this many frames.
-constexpr int kStatusRefreshFrames = 30;
+// Speed: see VideoCleanupSpeed (keeps up with the video by lowering the
+// level, never turns the cleanup off).
 // 8-bit frames up to this height come out in 10 bits. Above, they stay in 8
 // bits: a 10-bit 4K frame takes twice the memory of the decoder's, and up
 // to 24 frames wait for display.
@@ -50,8 +43,6 @@ constexpr int kMaxTenBitHeight = 1440;
 // Most output frames alive at once (waiting for display, being shown):
 // past this, frames are shown as decoded rather than using more memory.
 constexpr int kMaxOutputBuffers = 40;
-
-const char* const kLevelNames[] = {"off", "light", "medium", "strong"};
 
 bool IsTenBit(OSType format) {
   return format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
@@ -84,13 +75,6 @@ std::string FourCc(OSType format) {
                   static_cast<char>((format >> 16) & 0xff),
                   static_cast<char>((format >> 8) & 0xff),
                   static_cast<char>(format & 0xff), 0};
-  return text;
-}
-
-// "3.1", like the rest of the overlay.
-std::string Decimal(double value) {
-  char text[32];
-  snprintf(text, sizeof(text), "%.1f", value);
   return text;
 }
 
@@ -173,22 +157,13 @@ struct VideoArtifactFilter::State {
   id<MTLTexture> smoothed_chroma = nil;
   id<MTLTexture> guide_texture = nil;
 
-  // The current stream (size, formats, level): speed is measured for it,
-  // a stream found too slow goes down one level at a time, and below the
-  // lightest level stays unfiltered.
+  // The current stream (size, formats, level chosen): speed is measured
+  // for it.
   int width = 0;
   int height = 0;
   OSType input_format = 0;
   OSType output_format = 0;
-  int level = -1;
-  int active_level = -1;
-  std::string lowered_from;
-  bool too_slow = false;
-  int frames = 0;
-  double average_ms = 0;
-  double gpu_ms = 0;
-  double frame_interval_ms = 0;
-  CMTime last_time = kCMTimeInvalid;
+  VideoCleanupSpeed speed;
   int64_t frames_since_flush = 0;
 
   std::string last_status;
@@ -307,14 +282,14 @@ struct VideoArtifactFilter::State {
       return false;
     }
     MTLTextureDescriptor* luma = [MTLTextureDescriptor
-        texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float
+        texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float
                                      width:buffer_width
                                     height:buffer_height
                                  mipmapped:NO];
     luma.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
     luma.storageMode = MTLStorageModePrivate;
     MTLTextureDescriptor* chroma = [MTLTextureDescriptor
-        texture2DDescriptorWithPixelFormat:MTLPixelFormatRG32Float
+        texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float
                                      width:chroma_width
                                     height:chroma_height
                                  mipmapped:NO];
@@ -323,7 +298,7 @@ struct VideoArtifactFilter::State {
     smoothed_luma = [device newTextureWithDescriptor:luma];
     smoothed_chroma = [device newTextureWithDescriptor:chroma];
     MTLTextureDescriptor* guide_descriptor = [MTLTextureDescriptor
-        texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float
+        texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float
                                      width:chroma_width
                                     height:chroma_height
                                  mipmapped:NO];
@@ -347,75 +322,12 @@ struct VideoArtifactFilter::State {
     height = new_height;
     input_format = input;
     output_format = output;
-    level = new_level;
-    active_level = new_level;
-    lowered_from.clear();
-    too_slow = false;
-    frame_interval_ms = 0;
-    last_time = kCMTimeInvalid;
-    RestartSpeedCheck();
-  }
-
-  void RestartSpeedCheck() {
-    frames = 0;
-    average_ms = 0;
-    gpu_ms = 0;
-  }
-
-  // Too slow at the current level: one level lighter, or off below the
-  // lightest. Returns the status to show.
-  std::string StepDown() {
-    const std::string why = "too slow (" + Decimal(average_ms) +
-                            " ms/frame for " + Decimal(frame_interval_ms) +
-                            " ms between frames)";
-    if (active_level > 1) {
-      if (lowered_from.empty()) {
-        lowered_from = kLevelNames[active_level];
-      }
-      active_level--;
-      RestartSpeedCheck();
-      return "lowered to " + std::string(kLevelNames[active_level]) + ", " +
-             why;
-    }
-    too_slow = true;
-    return "stopped, " + why;
-  }
-
-  // Updates the speed measurements; false when the filter can't keep up.
-  bool MeasureSpeed(double elapsed_ms, double gpu_elapsed_ms, CMTime time) {
-    frames++;
-    if (frames > kWarmupFrames) {
-      const bool first = frames == kWarmupFrames + 1;
-      average_ms = first ? elapsed_ms : average_ms * 0.95 + elapsed_ms * 0.05;
-      gpu_ms = first ? gpu_elapsed_ms : gpu_ms * 0.95 + gpu_elapsed_ms * 0.05;
-    }
-    if (CMTIME_IS_VALID(last_time) && CMTIME_IS_VALID(time)) {
-      double interval =
-          CMTimeGetSeconds(CMTimeSubtract(time, last_time)) * 1000;
-      // Ignores seeks and gaps.
-      if (interval > 0 && interval < 200) {
-        frame_interval_ms = frame_interval_ms == 0
-                                ? interval
-                                : frame_interval_ms * 0.95 + interval * 0.05;
-      }
-    }
-    last_time = time;
-    return frames < kFramesBeforeSpeedCheck || frame_interval_ms <= 0 ||
-           average_ms <= frame_interval_ms * kMaxShareOfFrameTime;
+    speed.Start(new_level);
   }
 
   std::string ActiveStatus() const {
-    std::string status = std::string(kLevelNames[active_level]) + " · " +
-                         Size(width, height) + " in " +
-                         (IsTenBit(output_format) ? "10" : "8") + " bits";
-    if (frames > kWarmupFrames) {
-      status += " (" + Decimal(average_ms) + " ms/frame, GPU " +
-                Decimal(gpu_ms) + " ms)";
-    }
-    if (!lowered_from.empty()) {
-      status += ", lowered from " + lowered_from + " to keep up";
-    }
-    return status;
+    return speed.Status(Size(width, height) + " in " +
+                        (IsTenBit(output_format) ? "10" : "8") + " bits");
   }
 
   void Dispatch(id<MTLComputeCommandEncoder> encoder,
@@ -460,11 +372,8 @@ CVPixelBufferRef VideoArtifactFilter::Process(CVPixelBufferRef source,
       input_ten_bit || (allow_ten_bit && height <= kMaxTenBitHeight);
   const OSType output = OutputFormat(input, output_ten_bit);
   if (width != s.width || height != s.height || input != s.input_format ||
-      output != s.output_format || level != s.level) {
+      output != s.output_format || level != s.speed.level()) {
     s.StartStream(width, height, input, output, level);
-  }
-  if (s.too_slow) {
-    return nullptr;
   }
   if (!s.Setup()) {
     s.Report(s.setup_error);
@@ -498,10 +407,10 @@ CVPixelBufferRef VideoArtifactFilter::Process(CVPixelBufferRef source,
                                            ? VideoArtifactDepth::kTenBitIn16
                                            : VideoArtifactDepth::kEightBit;
   const VideoArtifactParams luma_params =
-      MakeVideoArtifactParams(s.active_level, height, false, in_depth,
+      MakeVideoArtifactParams(s.speed.active_level(), height, false, in_depth,
                               out_depth);
   const VideoArtifactParams chroma_params =
-      MakeVideoArtifactParams(s.active_level, height, true, in_depth,
+      MakeVideoArtifactParams(s.speed.active_level(), height, true, in_depth,
                               out_depth);
 
   bool ok = false;
@@ -580,15 +489,17 @@ CVPixelBufferRef VideoArtifactFilter::Process(CVPixelBufferRef source,
   // Color space, transfer function and HDR metadata of the source.
   CVBufferPropagateAttachments(source, destination);
 
-  if (!s.MeasureSpeed(elapsed_ms, gpu_elapsed_ms, presentation_time)) {
-    const std::string why = s.StepDown();
-    SB_LOG(INFO) << "TizenTube cleanup: " << why;
-    s.Report(why);
-    // This frame is done: show it.
-    return destination;
-  }
-  if ((s.frames == 1 && s.lowered_from.empty()) ||
-      s.frames % kStatusRefreshFrames == 0) {
+  const std::string change = s.speed.OnFrame(
+      elapsed_ms, gpu_elapsed_ms,
+      CMTIME_IS_VALID(presentation_time)
+          ? CMTimeConvertScale(presentation_time, 1000000,
+                               kCMTimeRoundingMethod_RoundHalfAwayFromZero)
+                .value
+          : -1);
+  if (!change.empty()) {
+    SB_LOG(INFO) << "TizenTube cleanup: " << change;
+    s.Report(change);
+  } else if (s.speed.ShouldRefreshStatus()) {
     s.Report(s.ActiveStatus());
   }
   return destination;

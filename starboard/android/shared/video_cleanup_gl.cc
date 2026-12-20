@@ -293,11 +293,10 @@ bool VideoCleanupGl::Setup(JNIEnv* env, std::string* error) {
 
   const char* extensions =
       reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
-  if (extensions && strstr(extensions, "GL_EXT_color_buffer_float")) {
-    gl.work_format = GL_RGBA32F;
-    gl.work_type = GL_FLOAT;
-  } else if (extensions &&
-             strstr(extensions, "GL_EXT_color_buffer_half_float")) {
+  // Half floats: whole code values stay exact, at half the memory traffic.
+  // Either extension makes RGBA16F renderable.
+  if (extensions && (strstr(extensions, "GL_EXT_color_buffer_float") ||
+                     strstr(extensions, "GL_EXT_color_buffer_half_float"))) {
     gl.work_format = GL_RGBA16F;
     gl.work_type = GL_HALF_FLOAT;
   } else {
