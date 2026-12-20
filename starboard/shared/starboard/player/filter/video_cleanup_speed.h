@@ -121,14 +121,16 @@ class VideoCleanupSpeed {
       return "lowered to " + std::string(LevelName(active_level_)) + ", " +
              why;
     }
+    // Never turned off: it keeps running at the lightest level.
     too_slow_ = true;
-    return std::string(LevelName(active_level_)) + ", still " + why;
+    return std::string(LevelName(active_level_)) +
+           ", kept on although slower than the video (" + why.substr(10);
   }
 
   // True when the running status should be shown again.
   bool ShouldRefreshStatus() const {
-    return !too_slow_ && ((frames_ == 1 && lowered_from_.empty()) ||
-                          frames_ % kStatusRefreshFrames == 0);
+    return (frames_ == 1 && lowered_from_.empty()) ||
+           frames_ % kStatusRefreshFrames == 0;
   }
 
   // "<level> · <what> (x ms/frame, GPU y ms)[, lowered from <level> ...]".
@@ -143,6 +145,10 @@ class VideoCleanupSpeed {
     }
     if (!lowered_from_.empty()) {
       status += ", lowered from " + lowered_from_ + " to keep up";
+    }
+    if (too_slow_ && frame_interval_ms_ > 0) {
+      status += ", kept on although slower than the video (" +
+                Decimal(frame_interval_ms_) + " ms between frames)";
     }
     return status;
   }

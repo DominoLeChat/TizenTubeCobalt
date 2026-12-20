@@ -73,14 +73,19 @@ TEST(VideoCleanupSpeedTest, TooSlowGoesOneLevelLighterButNeverOff) {
   EXPECT_EQ(speed.active_level(), 2);
   EXPECT_TRUE(speed.lowered());
   EXPECT_EQ(Feed(&speed, 60, 38.0, &time).rfind("lowered to light", 0), 0u);
-  EXPECT_EQ(Feed(&speed, 60, 38.0, &time).rfind("light, still too slow", 0),
-            0u);
+  EXPECT_EQ(Feed(&speed, 60, 38.0, &time),
+            "light, kept on although slower than the video (38.0 ms/frame, "
+            "GPU 34.2 ms, for 40.0 ms between frames)");
   EXPECT_TRUE(speed.too_slow());
   // Never off.
   EXPECT_EQ(speed.active_level(), 1);
-  // Said once.
+  // Said once; the running status says it too.
   EXPECT_EQ(Feed(&speed, 100, 38.0, &time), "");
   EXPECT_EQ(speed.active_level(), 1);
+  EXPECT_NE(speed.Status("3840×2160").find(
+                "kept on although slower than the video (40.0 ms between "
+                "frames)"),
+            std::string::npos);
   // A new stream starts again at the chosen level.
   speed.Start(3);
   EXPECT_EQ(speed.active_level(), 3);

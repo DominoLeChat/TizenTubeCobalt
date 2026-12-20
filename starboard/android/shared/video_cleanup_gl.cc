@@ -609,12 +609,9 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
       Report("off");
     }
   }
-  // Still too slow at the lightest level: frames would be skipped (the
-  // video would judder), so they are shown as decoded.
-  // After an OpenGL error the cleanup stays off for this video.
-  int active_level = speed_.too_slow() || gl_failed_
-                         ? 0
-                         : std::min(3, speed_.active_level());
+  // Never turned off for being slow (the user's choice): it stays at the
+  // lightest level. After an OpenGL error it stays off for this video.
+  int active_level = gl_failed_ ? 0 : std::min(3, speed_.active_level());
   stage("frame: textures");
   if (active_level > 0 && !PrepareTextures(width, height)) {
     Report("not enough GPU memory for " + Size(width, height));
@@ -722,9 +719,6 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
   std::string change =
       speed_.OnFrame(elapsed_ms, 0, timestamp_ns / 1000, frames);
   if (!change.empty()) {
-    if (speed_.too_slow()) {
-      change += ": picture shown as decoded";
-    }
     SB_LOG(INFO) << "TizenTube cleanup: " << change;
     Report(change);
   } else if (speed_.ShouldRefreshStatus()) {
