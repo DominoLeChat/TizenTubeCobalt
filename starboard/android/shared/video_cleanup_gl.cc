@@ -21,17 +21,23 @@
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
 
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <vector>
 
 #include "starboard/android/shared/video_cleanup_gl_shaders.h"
 #include "starboard/common/log.h"
+#include "starboard/configuration_constants.h"
 #include "starboard/shared/starboard/player/filter/tizentube_debug_stats.h"
 #include "starboard/shared/starboard/player/filter/video_upscale_settings.h"
+#include "starboard/system.h"
 #include "starboard/tvos/shared/media/video_artifact_filter_params.h"
 
 namespace starboard {
@@ -47,6 +53,47 @@ using PresentationTimeFunction = EGLBoolean (*)(EGLDisplay,
 
 std::string Size(int width, int height) {
   return std::to_string(width) + "×" + std::to_string(height);
+}
+
+// Crash guard. A file marks "the filter is drawing"; it is removed when the
+// video ends normally. Found at the next start, it means the app closed
+// while the filter ran (likely a GPU driver crash): the cleanup then stays
+// off until the app is started again, so one crash doesn't become a loop.
+std::string CrashMarkerPath() {
+  std::vector<char> path(kSbFileMaxPath);
+  if (!SbSystemGetPath(kSbSystemPathCacheDirectory, path.data(),
+                       path.size())) {
+    return std::string();
+  }
+  return std::string(path.data()) + "/tizentube_cleanup_running";
+}
+
+void SetCrashMarker(bool running) {
+  const std::string path = CrashMarkerPath();
+  if (path.empty()) {
+    return;
+  }
+  if (running) {
+    const int fd = open(path.c_str(), O_CREAT | O_WRONLY | O_TRUNC, 0600);
+    if (fd >= 0) {
+      close(fd);
+    }
+  } else {
+    unlink(path.c_str());
+  }
+}
+
+// Checked once per app run.
+bool CrashedLastTime() {
+  static const bool crashed = [] {
+    const std::string path = CrashMarkerPath();
+    if (path.empty() || access(path.c_str(), F_OK) != 0) {
+      return false;
+    }
+    unlink(path.c_str());
+    return true;
+  }();
+  return crashed;
 }
 
 double NowMs() {
@@ -158,6 +205,12 @@ std::unique_ptr<VideoCleanupGl> VideoCleanupGl::Create(
   SB_DCHECK(error);
   if (width <= 0 || height <= 0) {
     *error = "unknown video size";
+    return nullptr;
+  }
+  if (CrashedLastTime()) {
+    *error =
+        "off: the app closed while it was running last time "
+        "(restart the app to try again)";
     return nullptr;
   }
   std::unique_ptr<VideoCleanupGl> cleanup(
@@ -402,6 +455,10 @@ bool VideoCleanupGl::Setup(JNIEnv* env, std::string* error) {
 }
 
 void VideoCleanupGl::Teardown(JNIEnv* env) {
+  if (marked_running_) {
+    SetCrashMarker(false);
+    marked_running_ = false;
+  }
   Gl& gl = *gl_;
   if (surface_texture_) {
     bridge_.RemoveOnFrameAvailableListener(env, surface_texture_);
@@ -532,6 +589,10 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
   glActiveTexture(GL_TEXTURE0);
   double elapsed_ms = 0;
   if (active_level > 0) {
+    if (!marked_running_) {
+      SetCrashMarker(true);
+      marked_running_ = true;
+    }
     const double start_ms = NowMs();
     const VideoArtifactParams luma =
         MakeVideoArtifactParams(active_level, height, false,
