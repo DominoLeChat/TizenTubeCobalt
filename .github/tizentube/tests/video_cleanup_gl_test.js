@@ -36,15 +36,21 @@ const sources = {
   deband: shader('TizenTubeCleanupDebandShader'),
 };
 
-// Level 2 (Medium) at 1080p, as MakeVideoArtifactParams() gives them; the
-// chroma deband radius is in full-resolution pixels (twice the plane's).
+// At 1080p, as video_cleanup_gl.cc sets them from MakeVideoArtifactParams():
+// luma [sigma_space, sigma_range, radius], chroma [sigma_space, sigma_range,
+// sigma_guide, radius], deband [luma threshold, chroma threshold, radius,
+// iterations].
+const LIGHT = {
+  luma: [1.5, 6, 1], chroma: [1.5, 12, 8, 1], deband: [6, 6, 12, 2],
+};
 const MEDIUM = {
-  luma: [1.5, 10], chroma: [1.5, 24, 10],
-  debandLuma: [8, 16, 4], debandChroma: [10, 16, 4],
+  luma: [1.5, 10, 2], chroma: [1.5, 24, 10, 1], deband: [8, 10, 16, 3],
+};
+const STRONG = {
+  luma: [1.5, 14, 2], chroma: [1.5, 40, 12, 2], deband: [12, 14, 20, 4],
 };
 const OFF = {
-  luma: [1.5, 0], chroma: [1.5, 0, 0],
-  debandLuma: [0, 2, 0], debandChroma: [0, 2, 0],
+  luma: [1.5, 0, 1], chroma: [1.5, 0, 0, 1], deband: [8, 10, 2, 0],
 };
 
 // In the page: runs convert -> smooth -> deband (or copy) on an RGBA8 image.
@@ -106,6 +112,7 @@ function runInPage({sources, width, height, pixels, params, copy}) {
       if (name === 'u_transform') gl.uniformMatrix4fv(loc, false, value);
       else if (value.length === 2) gl.uniform2fv(loc, value);
       else if (value.length === 3) gl.uniform3fv(loc, value);
+      else if (value.length === 4) gl.uniform4fv(loc, value);
       else gl.uniform1i(loc, value);
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -123,8 +130,7 @@ function runInPage({sources, width, height, pixels, params, copy}) {
          {u_ycc: 0, u_luma: params.luma, u_chroma: params.chroma},
          target(smoothed));
     draw(program(sources.header + sources.common + sources.deband), smoothed,
-         {u_smoothed: 0, u_deband_luma: params.debandLuma,
-          u_deband_chroma: params.debandChroma},
+         {u_smoothed: 0, u_deband: params.deband},
          target(output));
   }
   const result = new Uint8Array(width * height * 4);
@@ -189,10 +195,25 @@ async function main() {
     assert.ok(worst <= 1, 'worst difference ' + worst);
   });
 
-  await test('a flat gray frame stays exactly as it was', async () => {
-    const input = image(() => [128, 128, 128]);
-    assert.deepStrictEqual(await run(input, MEDIUM, false), input);
-  });
+  for (const [name, params] of [['light', LIGHT], ['medium', MEDIUM],
+                                 ['strong', STRONG]]) {
+    await test(name + ': a flat gray frame stays exactly as it was',
+               async () => {
+      const input = image(() => [128, 128, 128]);
+      assert.deepStrictEqual(await run(input, params, false), input);
+    });
+    await test(name + ': a real edge stays sharp', async () => {
+      const input = image((x) => (x < W / 2 ? [40, 40, 40] : [200, 200, 200]));
+      const output = await run(input, params, false);
+      for (let y = 0; y < H; y++) {
+        for (const x of [W / 2 - 1, W / 2]) {
+          const i = (y * W + x) * 4 + 1;
+          assert.ok(Math.abs(output[i] - input[i]) <= 2,
+                    `(${x}, ${y}) ${input[i]} -> ${output[i]}`);
+        }
+      }
+    });
+  }
 
   await test('compression noise on a flat area is smoothed', async () => {
     const input = image((x, y) => {
@@ -203,18 +224,6 @@ async function main() {
     const before = stdev(channel(input, 1));
     const after = stdev(channel(output, 1));
     assert.ok(after < before * 0.5, `stdev ${before} -> ${after}`);
-  });
-
-  await test('a real edge stays sharp', async () => {
-    const input = image((x) => (x < W / 2 ? [40, 40, 40] : [200, 200, 200]));
-    const output = await run(input, MEDIUM, false);
-    for (let y = 0; y < H; y++) {
-      for (const x of [W / 2 - 1, W / 2]) {
-        const i = (y * W + x) * 4 + 1;
-        assert.ok(Math.abs(output[i] - input[i]) <= 2,
-                  `(${x}, ${y}) ${input[i]} -> ${output[i]}`);
-      }
-    }
   });
 
   await test('color blotches are smoothed, colors stay put', async () => {

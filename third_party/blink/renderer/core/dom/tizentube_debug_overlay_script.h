@@ -214,6 +214,49 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     return {};
   }
 
+  // The id of the video being played, from the player.
+  function playedVideoId() {
+    var candidates = [];
+    if (playerElement && playerElement.isConnected !== false) {
+      candidates.push(playerElement);
+    }
+    var found = document.querySelectorAll ?
+        document.querySelectorAll(
+            '#movie_player, .html5-video-player, ytlr-player') : [];
+    for (var i = 0; i < found.length; i++) candidates.push(found[i]);
+    for (var j = 0; j < candidates.length; j++) {
+      try {
+        if (typeof candidates[j].getVideoData === 'function') {
+          var data = candidates[j].getVideoData() || {};
+          if (data.video_id) return String(data.video_id);
+        }
+      } catch (e) {}
+    }
+    return '';
+  }
+
+  // The formats of the video being played. The app also asks for the next
+  // video's formats in advance, so the last player response may be another
+  // video's: go by the played video's id, else by the played video itag.
+  function playedVideoFormats() {
+    var id = playedVideoId();
+    if (id) {
+      for (var i = formatSets.length - 1; i >= 0; i--) {
+        if (formatSets[i].videoId === id) return formatSets[i].formats;
+      }
+    }
+    var report = playerReport();
+    var request = requested.video;
+    var recent = request && Date.now() - request.time < 120000;
+    var itag = report.videoItag || (recent ? request.itag : '');
+    if (itag) {
+      var set = formatSetFor(itag, recent && request.itag === itag ?
+                                       request.contentLength : 0);
+      if (set.format) return set.list;
+    }
+    return formats;
+  }
+
   // The audio stream played: its itag, where we know it from, and its format.
   function playedAudio(ainfo, nativeCodec) {
     var report = playerReport();
@@ -223,10 +266,11 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     var source = report.audioItag ? 'player' : itag ? 'requests' : '';
     var set = itag ? formatSetFor(itag, recent && request.itag === itag ?
                                             request.contentLength : 0) :
-                     {list: formats, format: null};
+                     {list: playedVideoFormats(), format: null};
     var format = set.format;
     if (!format) {
-      format = findFormat('audio', ainfo ? ainfo.mime : nativeCodec || '', 0);
+      format = findFormat('audio', ainfo ? ainfo.mime : nativeCodec || '', 0,
+                          set.list);
       source = format ? 'guessed (same codec)' : source;
     }
     return {
@@ -247,11 +291,12 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     return c === 'vp09' ? 'vp9' : c === 'hvc1' ? 'hev1' : c;
   }
 
-  function findFormat(type, mime, height) {
+  function findFormat(type, mime, height, list) {
+    list = list || formats;
     var family = codecFamily(mime);
     var best = null;
-    for (var i = 0; i < formats.length; i++) {
-      var f = formats[i];
+    for (var i = 0; i < list.length; i++) {
+      var f = list[i];
       if (f.mime.indexOf(type + '/') !== 0) continue;
       if (family && codecFamily(f.mime) !== family) continue;
       if (type === 'video' && height && f.height !== height) continue;
@@ -830,8 +875,9 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
         fps = Math.max(0, counts.total - last.total) / dt;
         droppedPerSecond = Math.max(0, counts.dropped - last.dropped) / dt;
       }
+      var vformats = playedVideoFormats();
       var vformat = vinfo && findFormat('video', vinfo.mime,
-                                        video.videoHeight);
+                                        video.videoHeight, vformats);
       var vcodec = vinfo ? codecOf(vinfo.mime) : nv.codec || '?';
       lines.push(['VIDEO  ' + vcodec + ' ' +
                   video.videoWidth + '×' + video.videoHeight +
@@ -849,7 +895,7 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
         lines.push(['  Output ' + nv.outputMode +
                     (nv.tunnel ? ' · tunnel mode' : '')]);
       }
-      var offeredV = offeredVideo(formats);
+      var offeredV = offeredVideo(vformats);
       if (offeredV.length > 1) {
         var vitems = [];
         for (var k = 0; k < offeredV.length && vitems.length < 5; k++) {

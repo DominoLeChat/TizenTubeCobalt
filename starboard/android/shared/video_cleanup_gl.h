@@ -81,7 +81,9 @@ class VideoCleanupGl final : public VideoSurfaceTextureBridge::Host {
   void Run();
   bool Setup(JNIEnv* env, std::string* error);
   void Teardown(JNIEnv* env);
-  void DrawFrame(JNIEnv* env);
+  // |frames|: frames the decoder gave since the last call (the texture
+  // only keeps the latest).
+  void DrawFrame(JNIEnv* env, int frames);
   bool PrepareTextures(int width, int height);
   void Report(const std::string& status);
 

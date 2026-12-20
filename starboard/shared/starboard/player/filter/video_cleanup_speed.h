@@ -73,10 +73,15 @@ class VideoCleanupSpeed {
   double average_ms() const { return average_ms_; }
 
   // One frame took |elapsed_ms| (|gpu_ms| of GPU time, 0 if unknown).
-  // |timestamp_us| is its presentation time. Returns the status to show
+  // |timestamp_us| is its presentation time. |frames| is how many frames the
+  // decoder gave since the previous call (more than 1 when frames were
+  // skipped because the filter didn't keep up). Returns the status to show
   // when the level is lowered, or when it is still too slow at the lightest
   // level (once), else an empty string.
-  std::string OnFrame(double elapsed_ms, double gpu_ms, int64_t timestamp_us) {
+  std::string OnFrame(double elapsed_ms,
+                      double gpu_ms,
+                      int64_t timestamp_us,
+                      int frames = 1) {
     if (active_level_ <= 0) {
       return std::string();
     }
@@ -87,7 +92,8 @@ class VideoCleanupSpeed {
       gpu_ms_ = first ? gpu_ms : gpu_ms_ * 0.95 + gpu_ms * 0.05;
     }
     if (last_timestamp_us_ >= 0 && timestamp_us >= 0) {
-      const double interval = (timestamp_us - last_timestamp_us_) / 1000.0;
+      const double interval = (timestamp_us - last_timestamp_us_) / 1000.0 /
+                              (frames > 1 ? frames : 1);
       // Ignores seeks and gaps.
       if (interval > 0 && interval < 200) {
         frame_interval_ms_ = frame_interval_ms_ == 0
