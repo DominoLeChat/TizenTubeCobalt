@@ -257,4 +257,32 @@ test('the picture cleanup status is shown', () => {
   assert.strictEqual(slow[1], WARN);
 });
 
+test('a lowered picture cleanup is a warning', () => {
+  const lowered = lineWith(run({native: {video: {
+    cleanup: 'medium · 1920×1080 in 10 bits (20.0 ms/frame, GPU 18.0 ms), ' +
+             'lowered from strong to keep up'}}}).lines, 'Cleanup');
+  assert.strictEqual(lowered[1], WARN);
+});
+
+test('Apple TV sync: frames ready ahead of the shared clock', () => {
+  const ok = lineWith(run({native: {video: {
+    syncFrames: 0, leadFrames: 30, leadMinMs: 52.4, leadLateFrames: 0}}})
+                          .lines, 'A/V sync');
+  assert.strictEqual(ok[0], '  A/V sync OK: one clock for picture and ' +
+                            'sound, frames ready 52 ms ahead or more');
+  const late = lineWith(run({native: {video: {
+    syncFrames: 0, leadFrames: 30, leadMinMs: -12.5, leadLateFrames: 2}}})
+                            .lines, 'A/V sync');
+  assert.match(late[0], /2 frames reached the display too late \(worst 12.5/);
+});
+
+test('the compensated effects delay is shown', () => {
+  const {lines} = run({native: {audio: {output: 'HDMI', latencyMs: 21.3}}});
+  assert.strictEqual(lineWith(lines, 'Effects delay')[0],
+                     '  Effects delay 21 ms, compensated (sound kept in ' +
+                     'sync with the picture)');
+  assert.ok(!lineWith(run({native: {audio: {output: 'HDMI', latencyMs: 0}}})
+                          .lines, 'Effects delay'));
+});
+
 console.log(passed + ' tests passed');

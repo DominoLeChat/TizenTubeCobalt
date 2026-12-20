@@ -261,6 +261,7 @@ void AudioRendererPcm::Seek(int64_t seek_to_time) {
       time_stretcher_.FlushBuffers();
     }
     audio_enhancer_.reset();
+    effects_latency_us_.store(0);
 
     total_frames_sent_to_sink_ = 0;
     total_frames_consumed_by_sink_ = 0;
@@ -349,6 +350,10 @@ int64_t AudioRendererPcm::GetCurrentMediaTime(bool* is_playing,
     }
     media_time =
         seeking_to_time_ + frames_played * 1'000'000LL / samples_per_second;
+    // The sound heard now left the decoder this much earlier: the picture
+    // follows the sound, not the decoder.
+    media_time = std::max(seeking_to_time_,
+                          media_time - effects_latency_us_.load());
     if (media_time < last_media_time_) {
 #if SB_LOG_MEDIA_TIME_STATS
       SB_LOG(WARNING) << "Audio time runs backwards from " << last_media_time_
@@ -758,6 +763,13 @@ void AudioRendererPcm::ProcessAudioData() {
                                  resampled_audio->frames(), settings);
         // Taken on every buffer, so the overlay only sees this buffer's.
         audio_enhancer_->TakeLimiterStats(&limited_frames, &limiter_min_gain);
+        const int64_t latency_us =
+            static_cast<int64_t>(audio_enhancer_->latency_frames()) *
+            1'000'000LL / output_sample_rate_;
+        if (latency_us != effects_latency_us_.load()) {
+          effects_latency_us_.store(latency_us);
+          TizenTubeDebugStats::ReportAudioLatencyCompensation(latency_us);
+        }
       }
       if (measure_effects) {
         const int64_t effects_ns =

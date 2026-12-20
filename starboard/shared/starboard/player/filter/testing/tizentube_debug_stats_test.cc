@@ -122,6 +122,23 @@ TEST(TizenTubeDebugStatsTest, ReportsPictureVsSoundOffset) {
   TizenTubeDebugStats::SetEnabled(false);
 }
 
+TEST(TizenTubeDebugStatsTest, ReportsFrameLeadAndEffectsDelay) {
+  TizenTubeDebugStats::SetEnabled(true);
+  TizenTubeDebugStats::ToJson("");  // Starts a new interval.
+  TizenTubeDebugStats::ReportVideoFrameLead(80'000);
+  TizenTubeDebugStats::ReportVideoFrameLead(-3'500);
+  TizenTubeDebugStats::ReportAudioLatencyCompensation(21'333);
+  std::string json = TizenTubeDebugStats::ToJson("");
+  EXPECT_TRUE(Contains(json, "\"leadFrames\":2"));
+  EXPECT_TRUE(Contains(json, "\"leadMinMs\":-3.5"));
+  EXPECT_TRUE(Contains(json, "\"leadLateFrames\":1"));
+  EXPECT_TRUE(Contains(json, "\"latencyMs\":21.3"));
+  json = TizenTubeDebugStats::ToJson("");
+  EXPECT_FALSE(Contains(json, "leadFrames"));
+  TizenTubeDebugStats::ReportAudioLatencyCompensation(0);
+  TizenTubeDebugStats::SetEnabled(false);
+}
+
 TEST(TizenTubeDebugStatsTest, MeasuresRealAudioBitrate) {
   TizenTubeDebugStats::SetEnabled(true);
   TizenTubeDebugStats::ReportAudioPath("PCM", "2 ch, 48000 Hz", "opus");

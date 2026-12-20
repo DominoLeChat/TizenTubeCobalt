@@ -92,6 +92,18 @@ class PcmEffects {
 
   void Reset() { enhancer_->Reset(); }
 
+  // How much earlier the processed buffer must be played (its presentation
+  // time moved back) to stay in sync with the picture: the effects' delay.
+  int64_t LatencyUs() const {
+    const int frames = enhancer_->latency_frames();
+    if (frames != reported_latency_frames_) {
+      reported_latency_frames_ = frames;
+      TizenTubeDebugStats::ReportAudioLatencyCompensation(
+          static_cast<int64_t>(frames) * 1000000 / sample_rate_);
+    }
+    return static_cast<int64_t>(frames) * 1000000 / sample_rate_;
+  }
+
   void Process(float* pcm, int frames) {
     if (frames <= 0) {
       return;
@@ -125,6 +137,7 @@ class PcmEffects {
   const int channels_;
   const int sample_rate_;
   std::unique_ptr<AudioEnhancer> enhancer_;
+  mutable int reported_latency_frames_ = -1;
 };
 
 // Float PCM, interleaved, as decoded by libopus and AudioConverter.
@@ -369,7 +382,8 @@ class AacAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
     const int channels = audio_stream_info_.number_of_channels;
     const int64_t timestamp = input_buffer->timestamp() + media_time_offset;
     if (input_buffer->size() <= kADTSHeaderSize) {
-      return WrapPcm(0, timestamp, sample_buffer, frames_in_buffer);
+      return WrapPcm(0, timestamp - effects_->LatencyUs(), sample_buffer,
+                     frames_in_buffer);
     }
     InputPacket input;
     input.data = input_buffer->data() + kADTSHeaderSize;
@@ -394,7 +408,8 @@ class AacAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
       return false;
     }
     effects_->Process(pcm_.data(), frames);
-    return WrapPcm(frames, timestamp, sample_buffer, frames_in_buffer);
+    return WrapPcm(frames, timestamp - effects_->LatencyUs(), sample_buffer,
+                   frames_in_buffer);
   }
 
   // Wraps the first |frames| frames of |pcm_|. With no frame (empty packet or
@@ -544,11 +559,13 @@ class OpusAVSampleBufferBuilder : public AVAudioSampleBufferBuilder {
                       decoded_frames);
 
     const char* failed_action = nullptr;
+    // Played earlier by the effects' delay, so that it stays on the picture.
     OSStatus status = CreatePcmSampleBuffer(
         format_description_, decoded_audio.data(),
         decoded_audio.size_in_bytes(), decoded_frames,
-        input_buffer->timestamp() + media_time_offset, sample_buffer,
-        &failed_action);
+        input_buffer->timestamp() + media_time_offset -
+            effects_->LatencyUs(),
+        sample_buffer, &failed_action);
     if (status != 0) {
       RecordOSError(failed_action, status);
       return false;

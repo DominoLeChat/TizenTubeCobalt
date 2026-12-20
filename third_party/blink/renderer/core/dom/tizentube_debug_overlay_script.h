@@ -669,6 +669,17 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
     if (nv.tunnel) {
       return ['  A/V sync: handled by the hardware (tunnel)'];
     }
+    if (!(nv.syncFrames > 0) && nv.leadFrames > 0) {
+      // Apple TV: one clock for picture and sound; a frame is on time if it
+      // reaches the display before its timestamp.
+      if (nv.leadLateFrames > 0) {
+        return ['  A/V sync: ' + nv.leadLateFrames +
+                ' frames reached the display too late (worst ' +
+                fixed(-nv.leadMinMs, 1) + ' ms)', BAD];
+      }
+      return ['  A/V sync OK: one clock for picture and sound, frames ready ' +
+              fixed(nv.leadMinMs, 0) + ' ms ahead or more', OK];
+    }
     if (!(nv.syncFrames > 0)) {
       return ['  A/V sync: ' +
               (video.paused ? 'paused' : 'not measured')];
@@ -789,6 +800,13 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
       lines.push(['  Output ' + na.output,
                   /Bluetooth/.test(na.output) ? WARN : NORMAL]);
     }
+    if (na.latencyMs > 0) {
+      // The AI upscaler delays the sound; the player plays it (or moves its
+      // clock) earlier by as much, so it stays on the picture.
+      lines.push(['  Effects delay ' + fixed(na.latencyMs, 0) +
+                  ' ms, compensated (sound kept in sync with the picture)',
+                  OK]);
+    }
   }
 
   function collect() {
@@ -862,8 +880,9 @@ inline constexpr char kTizenTubeDebugOverlayScript[] = R"JS((function() {
       if (nv.cleanup) {
         // "Picture cleanup" (Apple TV): level, size, cost, or why not.
         lines.push(['  Cleanup ' + nv.cleanup,
-                    /bits/.test(nv.cleanup) ? OK :
-                    /slow|error|failed|not enough/.test(nv.cleanup) ?
+                    /bits/.test(nv.cleanup) && !/lowered/.test(nv.cleanup) ?
+                        OK :
+                    /slow|lowered|error|failed|not enough/.test(nv.cleanup) ?
                         WARN : NORMAL]);
       }
       if (nv.upscale) {

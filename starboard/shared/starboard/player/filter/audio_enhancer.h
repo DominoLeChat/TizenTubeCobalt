@@ -153,6 +153,14 @@ class AudioEnhancer {
   // works all the time.
   void TakeLimiterStats(int* limited_frames, float* min_gain);
 
+  // How late the processed sound is, in frames: the AI upscaler's delay
+  // while it runs (fading in, on or fading out), 0 otherwise. Players move
+  // the audio (or their clock) earlier by this much, so that the sound stays
+  // in sync with the picture. Valid after Process().
+  int latency_frames() const {
+    return upscaler_.is_running() ? upscaler_.latency() : 0;
+  }
+
  private:
   struct Biquad {
     float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
