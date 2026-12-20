@@ -56,7 +56,7 @@ namespace {
 // Picture cleanup is turned off on Android TV: the app closed when a video
 // started with it, on several devices (2.6.2 to 2.6.4), cause not found yet.
 bool IsVideoCleanupAllowedOnAndroid() {
-  return false;
+  return true;
 }
 
 using jni_zero::AttachCurrentThread;

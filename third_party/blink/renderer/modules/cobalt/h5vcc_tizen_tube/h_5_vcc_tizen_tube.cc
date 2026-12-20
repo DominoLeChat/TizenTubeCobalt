@@ -227,7 +227,7 @@ void H5vccTizenTube::SetVideoUpscale(bool enabled) {
 }
 
 bool H5vccTizenTube::IsVideoUpscaleSupported() {
-#if BUILDFLAG(IS_IOS_TVOS)
+#if BUILDFLAG(IS_IOS_TVOS) || BUILDFLAG(IS_ANDROID)
   return true;
 #else
   return false;
