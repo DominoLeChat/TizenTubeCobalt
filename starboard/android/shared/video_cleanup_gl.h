@@ -41,7 +41,7 @@
 
 namespace starboard {
 
-class VideoCleanupGl : public VideoSurfaceTextureBridge::Host {
+class VideoCleanupGl final : public VideoSurfaceTextureBridge::Host {
  public:
   // Starts the filter, drawing into |output_surface| (the video
   // SurfaceView's Surface) frames of |width| x |height|. Null, with the
