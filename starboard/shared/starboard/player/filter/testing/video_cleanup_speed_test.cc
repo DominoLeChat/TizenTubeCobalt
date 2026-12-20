@@ -108,5 +108,19 @@ TEST(VideoCleanupSpeedTest, SeeksDoNotCountAsFrameIntervals) {
   EXPECT_EQ(speed.active_level(), 2);
 }
 
+TEST(VideoCleanupSpeedTest, SkippedFramesDoNotHideTheRealFrameRate) {
+  // 60 fps, but every other frame skipped: timestamps 33.3 ms apart.
+  VideoCleanupSpeed speed;
+  speed.Start(2);
+  int64_t time = 0;
+  std::string change;
+  for (int i = 0; i < 80 && change.empty(); ++i) {
+    change = speed.OnFrame(25.0, 0, time, 2);
+    time += 33'333;
+  }
+  EXPECT_EQ(change, "lowered to light, too slow (25.0 ms/frame, for 16.7 ms "
+                    "between frames)");
+}
+
 }  // namespace
 }  // namespace starboard
