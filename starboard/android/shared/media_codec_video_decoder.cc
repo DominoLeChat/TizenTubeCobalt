@@ -53,12 +53,6 @@
 namespace starboard {
 namespace {
 
-// Picture cleanup is turned off on Android TV: the app closed when a video
-// started with it, on several devices (2.6.2 to 2.6.4), cause not found yet.
-bool IsVideoCleanupAllowedOnAndroid() {
-  return false;
-}
-
 using jni_zero::AttachCurrentThread;
 using jni_zero::JavaRef;
 using std::placeholders::_1;
@@ -803,9 +797,6 @@ void MediaCodecVideoDecoder::MaybeStartVideoCleanup(
     const VideoStreamInfo& video_stream_info,
     jni_zero::ScopedJavaLocalRef<jobject>* j_output_surface) {
   SB_DCHECK(!video_cleanup_);
-  if (!IsVideoCleanupAllowedOnAndroid()) {
-    return;
-  }
   if (GetVideoCleanupLevel() <= 0) {
     return;
   }

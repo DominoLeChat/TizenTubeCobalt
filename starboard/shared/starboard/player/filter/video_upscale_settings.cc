@@ -24,7 +24,13 @@ namespace {
 // still be turned off from the page with h5vcc.tizentube.SetVideoUpscale(),
 // e.g. from the console when comparing.
 std::atomic<bool> g_enabled{true};
+// Picture cleanup: medium on Apple TV, off on Android TV (where it is new,
+// to be turned on by the user) until the page script sets the user's level.
+#if defined(__ANDROID__)
+std::atomic<int> g_cleanup_level{0};
+#else
 std::atomic<int> g_cleanup_level{2};
+#endif
 
 // Tolerance above the screen height, so that e.g. 1080p x2 still counts for
 // a 2160p screen with a few pixels less.
