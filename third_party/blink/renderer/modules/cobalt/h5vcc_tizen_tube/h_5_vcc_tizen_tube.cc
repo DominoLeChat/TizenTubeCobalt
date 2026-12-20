@@ -235,7 +235,9 @@ bool H5vccTizenTube::IsVideoUpscaleSupported() {
 }
 
 bool H5vccTizenTube::IsVideoCleanupSupported() {
-#if BUILDFLAG(IS_IOS_TVOS) || BUILDFLAG(IS_ANDROID)
+  // Android TV: turned off (the app closed when a video started with it, on
+  // several devices) until the cause is found. Hides the menu entry.
+#if BUILDFLAG(IS_IOS_TVOS)
   return true;
 #else
   return false;
