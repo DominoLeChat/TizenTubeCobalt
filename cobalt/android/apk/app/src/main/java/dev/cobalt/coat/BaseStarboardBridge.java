@@ -1037,7 +1037,7 @@ public class BaseStarboardBridge {
   /**
    * h5vcc.tizentube.InstallAppFromURL(): installs an update, using the APK that TizenTubeUpdater
    * already downloaded in the background when there is one. Also answers the updater commands
-   * of the userscript glue in document.cc, see TizenTubeUpdater.
+   * of tizentube_updates_script.h, see TizenTubeUpdater.
    */
   @CalledByNative
   protected boolean installAppFromURL(String url) {

@@ -124,7 +124,9 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
     // "Picture cleanup": compression artifact removal,
     // 0 off, 1 light, 2 medium, 3 strong. Off by default since 2.6.5
     // (it crashed on Android 14 and lags above 1080p30 on Apple TV).
-    ttcVideoCleanup: 0
+    ttcVideoCleanup: 0,
+    // Update channel, 'stable' or 'beta' (tizentube_updates_script.h).
+    ttcUpdateChannel: 'stable'
   };
   for (var band = 0; band < EQ_HZ.length; band++) DEFAULTS[eqKey(band)] = 0;
   // Configurations older than this are reset once to the defaults above.
@@ -803,6 +805,8 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
           }
         }].concat(window.__ttcLauncher ? [launcherSettingItem()] : [])
             .concat(videoCleanupSupported() ? [cleanupSettingItem()] : [])
+            .concat(window.__ttcUpdates ? [window.__ttcUpdates.settingItem()] :
+                                          [])
       }
     };
   }
@@ -916,6 +920,10 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
       var found = findMenu(action.parameters.menuId);
       if (found) action.parameters.options = found.menu.options;
     }
+    if (action && action.action === 'OPTIONS_SHOW' && action.parameters &&
+        window.__ttcUpdates) {
+      window.__ttcUpdates.refreshMenu(action.parameters);
+    }
     var executor = command.commandExecutorCommand;
     if (executor && Array.isArray(executor.commands)) {
       executor.commands.forEach(refreshMenuCommands);
@@ -990,6 +998,10 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
           var parameters = ownAction(command);
           if (parameters) {
             runOwnAction(resolve, parameters);
+            return true;
+          }
+          if (window.__ttcUpdates &&
+              window.__ttcUpdates.handleCommand(command)) {
             return true;
           }
           addPlayerShortcut(command);

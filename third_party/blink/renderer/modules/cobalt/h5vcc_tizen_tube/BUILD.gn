@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import("//cobalt/build/tizentube_version.gni")
 import("//third_party/blink/renderer/modules/modules.gni")
 if (is_ios) {
   # For `target_platform`.
@@ -28,6 +29,9 @@ blink_modules_sources("h5vcc_tizen_tube") {
   if (is_android) {
     deps += [ "//starboard/android/shared:starboard_platform" ]
   } else {
+    # GetVersion() where there is no Android PackageInfo (Apple TV).
+    defines = [ "TIZENTUBE_VERSION_NAME=\"$tizentube_version_name\"" ]
+
     # Audio enhancer and debug stats, shared by every Starboard platform that
     # uses the filter based player (tvOS included).
     deps += [ "//starboard/shared/starboard/player/filter:filter_based_player_sources" ]

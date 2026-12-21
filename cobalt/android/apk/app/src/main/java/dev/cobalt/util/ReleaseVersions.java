@@ -66,6 +66,20 @@ public final class ReleaseVersions {
     return false;
   }
 
+  /**
+   * Returns the index of the highest vX.Y.Z in {@code tags}, or -1. Other tags (test builds) are
+   * ignored.
+   */
+  public static int newest(List<String> tags) {
+    int best = -1;
+    for (int i = 0; i < tags.size(); i++) {
+      if (parse(tags.get(i)) != null && (best < 0 || isNewer(tags.get(i), tags.get(best)))) {
+        best = i;
+      }
+    }
+    return best;
+  }
+
   /** The Android versionCode the release workflow gives a vX.Y.Z build, or -1. */
   public static long versionCodeOf(String version) {
     int[] v = parse(version);

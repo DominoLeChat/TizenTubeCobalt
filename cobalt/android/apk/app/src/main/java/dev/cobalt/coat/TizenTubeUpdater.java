@@ -47,6 +47,7 @@ import java.util.Locale;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -54,32 +55,54 @@ import org.json.JSONObject;
  * Background updater for TizenTube Cobalt.
  *
  * <p>Some time after startup (never during it), and then every few hours while the app runs, it
- * asks GitHub for the latest release of {@link #RELEASE_REPO}. When that release is newer than
- * the installed version, it downloads its universal APK (32 and 64-bit, see {@link
- * ReleaseVersions#pickAsset}) in the background,
- * checks it (size, package name, version code) and then offers it in a dialog with an "Install"
- * button, which opens the system package installer directly: no adb and no waiting.
+ * asks GitHub for the latest release of {@link #RELEASE_REPO} on the chosen channel: "stable" (the
+ * default) is the latest release, "beta" is the highest version, pre-releases included. When that
+ * release is newer than the installed version, it downloads its universal APK (32 and 64-bit, see
+ * {@link ReleaseVersions#pickAsset}) in the background, checks it (size, package name, version
+ * code) and then offers it in a dialog with an "Install" button, which opens the system package
+ * installer directly: no adb and no waiting.
  *
- * <p>The TizenTube userscript keeps its own update menu: Document::ImplicitClose() asks this class
- * (through h5vcc.tizentube.InstallAppFromURL with the {@code tizentube-updater:} URLs below)
- * whether an update is already downloaded, and the userscript's "Update now" button installs that
- * file at once instead of downloading it again.
+ * <p>The menus are in the page: tizentube_updates_script.h sets the channel, asks whether an update
+ * is already downloaded and starts checks (through h5vcc.tizentube.InstallAppFromURL with the
+ * {@code tizentube-updater:} URLs below). Its "Install" button, like the TizenTube userscript's
+ * "Update now", installs the downloaded file at once instead of downloading it again.
  *
  * <p>Logcat tag: TTUpdater.
  */
 public final class TizenTubeUpdater {
   private static final String TAG = "TTUpdater";
 
-  /** GitHub repository whose releases are installed. Keep in sync with document.cc. */
+  /** GitHub repository whose releases are installed, as in tizentube_updates_script.h. */
   public static final String RELEASE_REPO = "DominoLeChat/TizenTubeCobalt";
 
-  private static final String LATEST_RELEASE_API =
-      "https://api.github.com/repos/" + RELEASE_REPO + "/releases/latest";
+  private static final String RELEASES_API =
+      "https://api.github.com/repos/" + RELEASE_REPO + "/releases";
 
-  /** h5vcc.tizentube.InstallAppFromURL() commands used by the userscript glue in document.cc. */
-  public static final String COMMAND_READY = "tizentube-updater:ready";
+  /** h5vcc.tizentube.InstallAppFromURL() commands used by tizentube_updates_script.h. */
+  private static final String COMMAND_PREFIX = "tizentube-updater:";
 
-  public static final String COMMAND_CHECK = "tizentube-updater:check";
+  /** True: this app installs its updates (false on Apple TV, which has no such commands). */
+  public static final String COMMAND_SUPPORTED = COMMAND_PREFIX + "supported";
+
+  /** Whether an update is downloaded; the caller then offers it itself. */
+  public static final String COMMAND_READY = COMMAND_PREFIX + "ready";
+
+  /** Followed by X.Y.Z: whether that version is downloaded. */
+  public static final String COMMAND_HAS = COMMAND_PREFIX + "has:";
+
+  /** Whether an update is being downloaded, or about to be. */
+  public static final String COMMAND_DOWNLOADING = COMMAND_PREFIX + "downloading";
+
+  /** Background check, at most one every 30 minutes and never during startup. */
+  public static final String COMMAND_CHECK = COMMAND_PREFIX + "check";
+
+  /** Check asked by the user: at once. */
+  public static final String COMMAND_CHECK_NOW = COMMAND_PREFIX + "check-now";
+
+  /** Followed by "stable" or "beta": sets the update channel. */
+  public static final String COMMAND_CHANNEL = COMMAND_PREFIX + "channel:";
+
+  private static final String CHANNEL_BETA = "beta";
 
   /** First check after startup: late enough not to compete with the app's own startup. */
   private static final long FIRST_CHECK_DELAY_MS = 45_000;
@@ -104,6 +127,10 @@ public final class TizenTubeUpdater {
 
   private static final String PREFS = "tizentube_updater";
   private static final String PREF_LAST_CHECK = "last_check_ms";
+  private static final String PREF_BETA_CHANNEL = "beta_channel";
+
+  /** Version of the downloaded update if it was a pre-release when it was downloaded. */
+  private static final String PREF_DOWNLOADED_BETA = "downloaded_beta";
 
   private static TizenTubeUpdater sInstance;
 
@@ -125,6 +152,11 @@ public final class TizenTubeUpdater {
 
   /** Download URL the userscript asked to install while the download was still running. */
   @Nullable private volatile String mInstallWhenReady;
+
+  private volatile boolean mDownloading;
+
+  /** A check asked by the user is waiting to run: more requests would only repeat it. */
+  private final AtomicBoolean mUserCheckQueued = new AtomicBoolean();
 
   private static final class Ready {
     final File file;
@@ -192,12 +224,31 @@ public final class TizenTubeUpdater {
   }
 
   /**
-   * Handles h5vcc.tizentube.InstallAppFromURL(). Returns, for {@link #COMMAND_READY}, whether a
-   * downloaded update is ready to install; true otherwise when the request was accepted.
+   * Handles h5vcc.tizentube.InstallAppFromURL(): a command above, or the URL of an APK to install.
+   * Returns the answer of the commands that ask something; true otherwise when the request was
+   * accepted.
    */
   public boolean handleInstallRequest(String url) {
     if (url == null || url.isEmpty()) {
       return false;
+    }
+    if (COMMAND_SUPPORTED.equals(url)) {
+      return true;
+    }
+    if (COMMAND_DOWNLOADING.equals(url)) {
+      return mDownloading || mUserCheckQueued.get();
+    }
+    if (url.startsWith(COMMAND_HAS)) {
+      Ready ready = getReady();
+      return ready != null && ready.version.equals(url.substring(COMMAND_HAS.length()));
+    }
+    if (url.startsWith(COMMAND_CHANNEL)) {
+      setBetaChannel(CHANNEL_BETA.equals(url.substring(COMMAND_CHANNEL.length())));
+      return true;
+    }
+    if (COMMAND_CHECK_NOW.equals(url)) {
+      checkNow();
+      return true;
     }
     if (COMMAND_READY.equals(url)) {
       boolean ready = getReady() != null;
@@ -217,6 +268,9 @@ public final class TizenTubeUpdater {
           TimeUnit.MILLISECONDS);
       return true;
     }
+    if (url.startsWith(COMMAND_PREFIX)) {
+      return false; // Unknown command, not a URL.
+    }
     Ready ready = getReady();
     if (ready != null && (url.equals(ready.url) || isSameRelease(url, ready.version))) {
       mMainHandler.post(() -> launchInstaller(ready.file));
@@ -224,8 +278,38 @@ public final class TizenTubeUpdater {
     }
     // Not downloaded yet: download now, then open the installer as soon as it is ready.
     mInstallWhenReady = url;
-    mExecutor.execute(() -> check(true));
+    checkNow();
     return true;
+  }
+
+  private void checkNow() {
+    if (mUserCheckQueued.compareAndSet(false, true)) {
+      mExecutor.execute(
+          () -> {
+            mUserCheckQueued.set(false);
+            check(true);
+          });
+    }
+  }
+
+  private SharedPreferences prefs() {
+    return mAppContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+  }
+
+  private boolean isBetaChannel() {
+    return prefs().getBoolean(PREF_BETA_CHANNEL, false);
+  }
+
+  private void setBetaChannel(boolean beta) {
+    if (beta == isBetaChannel()) {
+      return;
+    }
+    Log.i(TAG, "Update channel: " + (beta ? "beta" : "stable"));
+    prefs().edit().putBoolean(PREF_BETA_CHANNEL, beta).apply();
+    // What was downloaded may not belong to the new channel: the check offers it again if it does
+    // (the file is kept until then).
+    setReady(null);
+    checkNow();
   }
 
   private static boolean isSameRelease(String url, String version) {
@@ -255,8 +339,13 @@ public final class TizenTubeUpdater {
       return;
     }
     String current = installedVersionName();
+    String downloadedBeta = isBetaChannel() ? "" : prefs().getString(PREF_DOWNLOADED_BETA, "");
     for (File f : files) {
       String version = versionFromFileName(f.getName());
+      if (version != null && version.equals(downloadedBeta)) {
+        // Not for the stable channel, unless the next check says that it was promoted.
+        continue;
+      }
       if (version != null
           && f.getName().endsWith(".apk")
           && getReady() == null
@@ -271,10 +360,40 @@ public final class TizenTubeUpdater {
     }
   }
 
-  /** Asks GitHub for the latest release and downloads it if it is newer. */
+  /** The latest release of the channel, or null if it has none. */
+  @Nullable
+  private static JSONObject fetchLatestRelease(boolean beta, boolean is64Bit) throws Exception {
+    if (!beta) {
+      return new JSONObject(httpGetString(RELEASES_API + "/latest"));
+    }
+    JSONArray releases = new JSONArray(httpGetString(RELEASES_API + "?per_page=30"));
+    List<JSONObject> candidates = new ArrayList<>();
+    List<String> tags = new ArrayList<>();
+    for (int i = 0; i < releases.length(); i++) {
+      JSONObject release = releases.getJSONObject(i);
+      if (!release.optBoolean("draft")
+          && ReleaseVersions.pickAsset(assetNames(release), is64Bit) >= 0) {
+        candidates.add(release);
+        tags.add(release.optString("tag_name", ""));
+      }
+    }
+    int index = ReleaseVersions.newest(tags);
+    return index < 0 ? null : candidates.get(index);
+  }
+
+  private static List<String> assetNames(JSONObject release) throws Exception {
+    JSONArray assets = release.optJSONArray("assets");
+    List<String> names = new ArrayList<>();
+    for (int i = 0; assets != null && i < assets.length(); i++) {
+      names.add(assets.getJSONObject(i).optString("name", ""));
+    }
+    return names;
+  }
+
+  /** Asks GitHub for the latest release of the channel and downloads it if it is newer. */
   private void check(boolean userRequested) {
     try {
-      SharedPreferences prefs = mAppContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+      SharedPreferences prefs = prefs();
       long now = System.currentTimeMillis();
       long last = prefs.getLong(PREF_LAST_CHECK, 0);
       if (!userRequested && now - last >= 0 && now - last < MIN_CHECK_INTERVAL_MS) {
@@ -283,12 +402,17 @@ public final class TizenTubeUpdater {
       }
       prefs.edit().putLong(PREF_LAST_CHECK, now).apply();
 
-      JSONObject release = new JSONObject(httpGetString(LATEST_RELEASE_API));
-      String tag = release.optString("tag_name", "");
+      boolean beta = isBetaChannel();
+      boolean is64Bit = Process.is64Bit();
+      JSONObject release = fetchLatestRelease(beta, is64Bit);
+      String tag = release == null ? "" : release.optString("tag_name", "");
       String current = installedVersionName();
       if (!ReleaseVersions.isNewer(tag, current)) {
         Log.i(TAG, "Up to date (installed " + current + ", latest release " + tag + ")");
         mInstallWhenReady = null;
+        // Anything downloaded was withdrawn or belongs to the other channel.
+        setReady(null);
+        deleteOtherUpdates(null);
         return;
       }
       String version = tag.startsWith("v") ? tag.substring(1) : tag;
@@ -298,18 +422,12 @@ public final class TizenTubeUpdater {
         return;
       }
 
-      JSONArray assets = release.optJSONArray("assets");
-      List<String> names = new ArrayList<>();
-      for (int i = 0; assets != null && i < assets.length(); i++) {
-        names.add(assets.getJSONObject(i).optString("name", ""));
-      }
-      boolean is64Bit = Process.is64Bit();
-      int index = ReleaseVersions.pickAsset(names, is64Bit);
+      int index = ReleaseVersions.pickAsset(assetNames(release), is64Bit);
       if (index < 0) {
         Log.w(TAG, "Release " + tag + " has no APK for " + (is64Bit ? "arm64" : "arm"));
         return;
       }
-      JSONObject asset = assets.getJSONObject(index);
+      JSONObject asset = release.getJSONArray("assets").getJSONObject(index);
       String url = asset.getString("browser_download_url");
       long size = asset.optLong("size", -1);
       // The universal APK (32 and 64-bit) since v2.3.0, one APK per architecture before.
@@ -318,21 +436,40 @@ public final class TizenTubeUpdater {
               ? "universal"
               : (is64Bit ? "arm64" : "arm");
 
-      File apk = download(url, size, version, flavor);
-      if (apk == null) {
-        return;
+      // Kept by a change of channel or an earlier run, else downloaded.
+      File apk = new File(mUpdateDir, apkFileName(version, flavor));
+      if (!apk.isFile() || !verifyApk(apk, version)) {
+        mDownloading = true;
+        try {
+          apk = download(url, size, apk);
+        } finally {
+          mDownloading = false;
+        }
+        if (apk == null) {
+          return;
+        }
+        if (!verifyApk(apk, version)) {
+          apk.delete();
+          return;
+        }
       }
-      if (!verifyApk(apk, version)) {
-        apk.delete();
-        return;
-      }
+      prefs
+          .edit()
+          .putString(PREF_DOWNLOADED_BETA, release.optBoolean("prerelease") ? version : "")
+          .apply();
       deleteOtherUpdates(apk);
+      if (beta != isBetaChannel()) {
+        // The channel changed during the download: the check it queued decides.
+        return;
+      }
       Ready downloaded = new Ready(apk, version, url);
       setReady(downloaded);
       Log.i(TAG, "Update " + version + " downloaded and verified: " + apk);
       onUpdateReady(downloaded);
     } catch (Exception e) {
       Log.w(TAG, "Update check failed: " + e);
+      // The user asked for this install now, not whenever a later check succeeds.
+      mInstallWhenReady = null;
     }
   }
 
@@ -346,14 +483,11 @@ public final class TizenTubeUpdater {
   }
 
   @Nullable
-  private File download(String url, long expectedSize, String version, String flavor)
-      throws IOException {
+  private File download(String url, long expectedSize, File target) throws IOException {
     if (!mUpdateDir.isDirectory() && !mUpdateDir.mkdirs()) {
       throw new IOException("Cannot create " + mUpdateDir);
     }
-    String name = "TizenTubeCobalt-v" + version + "-" + flavor + ".apk";
-    File target = new File(mUpdateDir, name);
-    File partial = new File(mUpdateDir, name + ".part");
+    File partial = new File(mUpdateDir, target.getName() + ".part");
     partial.delete();
     Log.i(TAG, "Downloading " + url);
     HttpURLConnection conn = open(url);
@@ -407,7 +541,7 @@ public final class TizenTubeUpdater {
     return true;
   }
 
-  private void deleteOtherUpdates(File keep) {
+  private void deleteOtherUpdates(@Nullable File keep) {
     File[] files = mUpdateDir.listFiles();
     if (files == null) {
       return;
@@ -417,6 +551,10 @@ public final class TizenTubeUpdater {
         f.delete();
       }
     }
+  }
+
+  private static String apkFileName(String version, String flavor) {
+    return "TizenTubeCobalt-v" + version + "-" + flavor + ".apk";
   }
 
   @Nullable
@@ -519,16 +657,20 @@ public final class TizenTubeUpdater {
     }
     mLastPromptMs = now;
     boolean fr = Locale.getDefault().getLanguage().equals("fr");
+    String version = ready.version;
+    if (version.equals(prefs().getString(PREF_DOWNLOADED_BETA, ""))) {
+      version += fr ? " (bêta)" : " (beta)";
+    }
     String title = fr ? "Mise à jour prête" : "Update ready";
     String message =
         fr
             ? "TizenTube Cobalt "
-                + ready.version
+                + version
                 + " a été téléchargée en arrière-plan.\n\nVersion installée : "
                 + installedVersionName()
                 + "\n\nL'installation prend quelques secondes, puis relancez l'application."
             : "TizenTube Cobalt "
-                + ready.version
+                + version
                 + " was downloaded in the background.\n\nInstalled version: "
                 + installedVersionName()
                 + "\n\nInstalling takes a few seconds; then open the app again.";
