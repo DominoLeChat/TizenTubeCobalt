@@ -2,9 +2,10 @@
 """Builds the AltStore source of TizenTube Cobalt for Apple TV.
 
 An AltStore source is a JSON file that sideloading tools (ATVLoadly, AltStore,
-SideStore...) read to find an app and its updates. This one lists every stable
-GitHub release that has TizenTube-Cobalt-tvOS.ipa attached, newest first.
-Pre-releases and drafts are left out, so test builds are never offered.
+SideStore...) read to find an app and its updates. This one lists the GitHub
+releases vX.Y.Z that have TizenTube-Cobalt-tvOS.ipa attached, newest first.
+The stable channel (default) leaves pre-releases out; the beta channel has
+them too. Drafts and test builds (other tags) are never listed.
 
 The newest IPA is downloaded once to read its Info.plist (bundle identifier,
 version, minimum tvOS version, privacy strings), so the source always matches
@@ -12,6 +13,7 @@ what is really installed.
 
 Usage:
   python3 .github/tizentube/altstore_source.py --repo OWNER/NAME --output altstore.json
+                                               [--channel beta]
 
 Needs the GitHub CLI (`gh`), logged in or with GH_TOKEN set.
 Format: https://faq.altstore.io/developers/make-a-source
@@ -49,12 +51,14 @@ def list_releases(repo):
     page += 1
 
 
-def stable_ipa_releases(releases):
-  """Stable releases vX.Y.Z with the IPA attached, newest version first."""
+def ipa_releases(releases, beta):
+  """The channel's releases vX.Y.Z with the IPA attached, newest version first."""
   found = []
   for release in releases:
     match = SEMVER_TAG.match(release.get("tag_name", ""))
-    if not match or release.get("draft") or release.get("prerelease"):
+    if not match or release.get("draft"):
+      continue
+    if release.get("prerelease") and not beta:
       continue
     asset = next((a for a in release.get("assets", [])
                   if a.get("name") == IPA_NAME and a.get("state") == "uploaded"),
@@ -86,7 +90,7 @@ def release_notes(body):
   return text.strip()
 
 
-def build_source(repo, releases, info):
+def build_source(repo, releases, info, beta):
   raw = f"https://raw.githubusercontent.com/{repo}/main"
   versions = []
   for index, (release, asset) in enumerate(releases):
@@ -129,10 +133,13 @@ def build_source(repo, releases, info):
       "versions": versions,
   }
   return {
-      "name": "TizenTube Cobalt",
-      "identifier": "io.github.dominolechat.tizentube.source",
-      "subtitle": "TizenTube Cobalt for Apple TV, stable releases.",
-      "description": ("Stable releases of TizenTube Cobalt for Apple TV, built "
+      "name": "TizenTube Cobalt (beta)" if beta else "TizenTube Cobalt",
+      "identifier": ("io.github.dominolechat.tizentube.source"
+                     + (".beta" if beta else "")),
+      "subtitle": ("TizenTube Cobalt for Apple TV, "
+                   + ("beta releases." if beta else "stable releases.")),
+      "description": (("Beta and stable" if beta else "Stable")
+                      + " releases of TizenTube Cobalt for Apple TV, built "
                       f"by GitHub Actions from https://github.com/{repo}."),
       "iconURL": app["iconURL"],
       "headerURL": f"{raw}/.github/assets/TizenTube%20Cobalt%20Banner.png",
@@ -148,18 +155,21 @@ def main():
   parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
   parser.add_argument("--repo", required=True, help="OWNER/NAME")
   parser.add_argument("--output", required=True, help="JSON file to write")
+  parser.add_argument("--channel", choices=["stable", "beta"],
+                      default="stable", help="beta: pre-releases too")
   args = parser.parse_args()
+  beta = args.channel == "beta"
 
-  releases = stable_ipa_releases(list_releases(args.repo))
+  releases = ipa_releases(list_releases(args.repo), beta)
   if not releases:
-    raise SystemExit(f"No stable release has {IPA_NAME} attached.")
+    raise SystemExit(f"No {args.channel} release has {IPA_NAME} attached.")
   newest_release, newest_asset = releases[0]
   info = read_info_plist(newest_asset["browser_download_url"])
   if info.get("CFBundleIdentifier") != BUNDLE_ID:
     print(f"::warning::{IPA_NAME} of {newest_release['tag_name']} has bundle "
           f"identifier {info.get('CFBundleIdentifier')}, not {BUNDLE_ID}.",
           file=sys.stderr)
-  source = build_source(args.repo, releases, info)
+  source = build_source(args.repo, releases, info, beta)
   with open(args.output, "w", encoding="utf-8") as f:
     json.dump(source, f, indent=2, ensure_ascii=False)
     f.write("\n")

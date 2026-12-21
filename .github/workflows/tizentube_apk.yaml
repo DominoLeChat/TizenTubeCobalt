@@ -12,6 +12,10 @@
 #   publishes release vX.Y.Z (the release creates the tag). Merging a version
 #   bump is all a release needs. Other pushes to main build nothing.
 # - Tag push (v*): builds the APK and publishes a GitHub release.
+#   Both publish a pre-release, which only the beta channel gets. Once it is
+#   approved, "TizenTube promote" (tizentube_promote.yaml) makes it the stable
+#   release, with the same files. Release notes that contain the line
+#   "<!-- stable -->" skip the beta (urgent fix).
 # - Manual run (Actions > TizenTube APK > Run workflow): choose the build type
 #   and platforms; set "release_tag" to publish a release (a pre-release
 #   unless "prerelease" is unticked).
@@ -274,8 +278,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.setup.outputs.release_tag }}
           SHA: ${{ needs.setup.outputs.sha }}
-          EVENT: ${{ github.event_name }}
-          PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease }}
+          PRERELEASE: ${{ github.event_name != 'workflow_dispatch' || inputs.prerelease }}
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
           set -euo pipefail
           # Release assets:
@@ -311,10 +315,18 @@ jobs:
           else
             flags+=(--generate-notes)
           fi
-          # Release notes that contain the line "<!-- prerelease -->" publish
-          # a pre-release (also on push to main). The in-app updater only
-          # follows /releases/latest, which never points to a pre-release.
-          if [[ "${PRERELEASE}" == "true" ]] || { [[ -f "${notes}" ]] && grep -qx '<!-- prerelease -->' "${notes}"; }; then
+          # A pre-release is for the beta channel; the stable channel follows
+          # /releases/latest, which never points to a pre-release. A manual
+          # run follows its "prerelease" box, the others publish a pre-release
+          # unless the notes contain the line "<!-- stable -->".
+          has_line() { [[ -f "${notes}" ]] && grep -qx -- "$1" "${notes}"; }
+          if [[ "${MANUAL}" != "true" ]] && has_line '<!-- stable -->'; then
+            PRERELEASE=false
+          fi
+          if has_line '<!-- prerelease -->'; then
+            PRERELEASE=true
+          fi
+          if [[ "${PRERELEASE}" == "true" ]]; then
             flags+=(--prerelease)
           fi
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then

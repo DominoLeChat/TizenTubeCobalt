@@ -64,7 +64,8 @@ WTF::String H5vccTizenTube::GetVersion(
       bridge->GetVersion(env);
   return String::FromUTF8(version.c_str());
 #else
-  return "";
+  // The version this app was built as (cobalt/build/tizentube_version.gni).
+  return TIZENTUBE_VERSION_NAME;
 #endif // BUILDFLAG(IS_ANDROID)
 }
 

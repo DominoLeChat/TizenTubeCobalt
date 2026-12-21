@@ -1,12 +1,16 @@
-# Publishes the AltStore source of TizenTube Cobalt for Apple TV, so that
+# Publishes the AltStore sources of TizenTube Cobalt for Apple TV, so that
 # ATVLoadly (or AltStore, SideStore...) can install the app and update it.
 #
-# The source lists every stable release that has TizenTube-Cobalt-tvOS.ipa
-# attached (pre-releases are left out). It is written to the "altstore" branch,
-# which holds only this file, and is read from:
+# The sources list the releases that have TizenTube-Cobalt-tvOS.ipa attached,
+# one source per update channel. They are written to the "altstore" branch,
+# which holds only these files, and are read from:
+# - stable releases only:
 #   https://raw.githubusercontent.com/DominoLeChat/TizenTubeCobalt/altstore/altstore.json
+# - beta channel, pre-releases included:
+#   https://raw.githubusercontent.com/DominoLeChat/TizenTubeCobalt/altstore/altstore-beta.json
 #
-# The tvOS workflow calls this one once it has added the IPA to a release.
+# The tvOS workflow calls this one once it has added the IPA to a release, and
+# tizentube_promote.yaml once it has made a beta the stable release.
 # Run it by hand (Actions > TizenTube AltStore source > Run workflow) to
 # rebuild the source, for example after editing or deleting a release.
 name: TizenTube AltStore source
@@ -26,7 +30,7 @@ permissions:
 
 jobs:
   source:
-    name: Update altstore.json
+    name: Update the sources
     runs-on: ubuntu-latest
     steps:
       - name: Checkout the script
@@ -39,7 +43,7 @@ jobs:
           sparse-checkout: .github/tizentube
           path: repo
 
-      - name: Build altstore.json
+      - name: Build the sources
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -47,24 +51,32 @@ jobs:
           mkdir -p out
           python3 -I repo/.github/tizentube/altstore_source.py \
             --repo "${GITHUB_REPOSITORY}" --output out/altstore.json
-          python3 -m json.tool out/altstore.json >/dev/null
+          python3 -I repo/.github/tizentube/altstore_source.py \
+            --repo "${GITHUB_REPOSITORY}" --channel beta --output out/altstore-beta.json
+          for file in out/altstore.json out/altstore-beta.json; do
+            python3 -m json.tool "${file}" >/dev/null
+          done
 
-      - name: Push it to the altstore branch
+      - name: Push them to the altstore branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cd out
-          current=$(curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/altstore/altstore.json" || true)
-          if [[ "${current}" == "$(cat altstore.json)" ]]; then
-            echo "altstore.json is already up to date."
+          changed=false
+          for file in altstore.json altstore-beta.json; do
+            current=$(curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/altstore/${file}" || true)
+            [[ "${current}" == "$(cat "${file}")" ]] || changed=true
+          done
+          if [[ "${changed}" == "false" ]]; then
+            echo "The sources are already up to date."
             exit 0
           fi
           git init -q -b altstore
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add altstore.json
-          git commit -q -m "AltStore source for ${GITHUB_SHA::10}"
-          # The branch only ever holds the current file: replace it.
+          git add altstore.json altstore-beta.json
+          git commit -q -m "AltStore sources for ${GITHUB_SHA::10}"
+          # The branch only ever holds the current files: replace it.
           git push -f -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/altstore
-          echo "Published https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/altstore/altstore.json"
+          echo "Published https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/altstore/altstore.json and altstore-beta.json"

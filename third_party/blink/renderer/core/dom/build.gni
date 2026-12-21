@@ -287,7 +287,7 @@ blink_core_sources_dom = [
   "tizentube_launcher_script.h",
   "tizentube_now_playing_script.h",
   "tizentube_quality_badge_script.h",
-  "tizentube_update_notice_script.h",
+  "tizentube_updates_script.h",
   "transform_source.h",
   "transform_source_libxslt.cc",
   "transition_pseudo_element_data.h",

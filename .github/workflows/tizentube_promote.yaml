@@ -1,0 +1,66 @@
+# Makes a beta the stable release: Actions > TizenTube promote > Run workflow,
+# with the tag of the pre-release (vX.Y.Z).
+#
+# Nothing is rebuilt: the pre-release becomes GitHub's latest release, with the
+# files that beta testers already run. The stable channel of the in-app updater
+# follows it, and the stable AltStore source for Apple TV is rebuilt.
+name: TizenTube promote
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the pre-release to make stable (vX.Y.Z)
+        type: string
+        required: true
+
+concurrency:
+  group: tizentube-promote
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  promote:
+    name: Make it the stable release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Promote
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'${TAG}' is not a vX.Y.Z tag."
+            exit 1
+          fi
+          release=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")
+          if [[ "$(jq -r .prerelease <<<"${release}")" != "true" ]]; then
+            echo "::error::${TAG} is not a pre-release."
+            exit 1
+          fi
+          # Both platforms must be able to install it.
+          for file in "TizenTubeCobalt-${TAG}.apk" TizenTube-Cobalt-tvOS.ipa; do
+            if ! jq -e --arg name "${file}" 'any(.assets[]; .name == $name and .state == "uploaded")' <<<"${release}" >/dev/null; then
+              echo "::error::${TAG} has no ${file} (yet)."
+              exit 1
+            fi
+          done
+          # Never go back to an older stable version.
+          latest=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)
+          if [[ "$(printf '%s\n' "${latest}" "${TAG}" | sort -V | tail -n1)" != "${TAG}" ]]; then
+            echo "::error::The stable release ${latest} is newer than ${TAG}."
+            exit 1
+          fi
+          gh release edit "${TAG}" --prerelease=false --latest --repo "${GITHUB_REPOSITORY}"
+          echo "${TAG} is now the stable release (was ${latest})." | tee -a "${GITHUB_STEP_SUMMARY}"
+
+  altstore:
+    name: Update the AltStore sources
+    needs: promote
+    permissions:
+      contents: write
+    uses: ./.github/workflows/tizentube_altstore.yaml

@@ -57,6 +57,16 @@ public class ReleaseVersionsTest {
   }
 
   @Test
+  public void testNewestIsTheHighestVersion() {
+    // Beta channel: GitHub lists releases by date, test builds have other tags.
+    assertEquals(
+        2, ReleaseVersions.newest(Arrays.asList("cleanup-test1", "v2.6.6", "v2.7.0", "v2.6.10")));
+    assertEquals(0, ReleaseVersions.newest(Arrays.asList("v2.6.10", "v2.6.9")));
+    assertEquals(-1, ReleaseVersions.newest(Collections.singletonList("cleanup-test1")));
+    assertEquals(-1, ReleaseVersions.newest(Collections.<String>emptyList()));
+  }
+
+  @Test
   public void testVersionCodeMatchesReleaseWorkflow() {
     // .github/workflows/tizentube_apk.yaml: major * 10000 + minor * 100 + patch.
     assertEquals(20007L, ReleaseVersions.versionCodeOf("v2.0.7"));

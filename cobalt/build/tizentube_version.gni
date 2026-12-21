@@ -19,10 +19,12 @@
 # A release is made by changing tizentube_version_name here: on the next push
 # to main, .github/workflows/tizentube_apk.yaml publishes release vX.Y.Z if
 # that tag does not exist yet (the workflows read the line below with sed, so
-# keep it on one line). The in-app updaters compare the latest GitHub release
-# tag (without the leading "v") with tizentube_version_name, and release builds
-# set both values from the tag. tizentube_version_code must grow with every
-# release for Android to accept the update: X * 10000 + Y * 100 + Z.
+# keep it on one line). It is a pre-release, for the beta channel, until
+# tizentube_promote.yaml makes it the stable release. The in-app updaters
+# compare the latest release tag of their channel (without the leading "v")
+# with tizentube_version_name, and release builds set both values from the tag.
+# tizentube_version_code must grow with every release for Android to accept the
+# update: X * 10000 + Y * 100 + Z.
 declare_args() {
   tizentube_version_name = "2.6.6"
   tizentube_version_code = "20606"
