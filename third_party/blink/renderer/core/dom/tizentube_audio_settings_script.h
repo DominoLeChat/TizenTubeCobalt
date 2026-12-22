@@ -17,17 +17,19 @@
 
 namespace blink {
 
-// Adds a "Sound enhancement" entry to the YouTube settings page, right
-// below the "TizenTube Settings" entry, and forwards the chosen values to
+// Adds "Sound enhancement" and "Picture cleanup" to the player's settings
+// panel, and forwards the chosen values to
 // h5vcc.tizentube.SetAudioEnhancement() (see
-// starboard/shared/starboard/player/filter/audio_enhancer.h).
+// starboard/shared/starboard/player/filter/audio_enhancer.h) and
+// SetVideoCleanup(). On Android TV, also adds "Home screen recommendations" to
+// the YouTube settings page, right below the "TizenTube Settings" entry.
 //
 // The menu works like a small Viper4Android: presets, a 10-band equalizer,
 // three bass modes, clarity and DSEE-like treble restoration, compressor,
 // volume normalization, stereo width and headphone crossfeed, preamp and
 // output gain, all in dB and Hz.
 //
-// It reuses the TizenTube userscript's own menus: the entry opens an
+// It reuses the TizenTube userscript's own menus: each entry opens an
 // OPTIONS_SHOW custom action, which the userscript renders as a popup and
 // whose choices it stores in its configuration (localStorage
 // "ytaf-configuration"). The values are read back from there, so they persist
@@ -35,7 +37,7 @@ namespace blink {
 //
 // Must run before the userscript: the JSON.parse() wrapper installed here then
 // runs first, so the userscript's own entry, which it unshift()s into the
-// settings page, ends up just above this one.
+// settings page, ends up just above the one added here.
 //
 // Labels are in English, or in French when YouTube's interface is in French
 // (see uiLanguage()): each label is an L('English', 'French') pair, turned
@@ -762,51 +764,18 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   function cleanupSummary() {
     return tr(CLEANUP_LEVELS[cleanupLevel(readConfig() || DEFAULTS)]);
   }
-  function cleanupSettingItem() {
-    return {
-      settingActionRenderer: {
-        title: {runs: [{text: tr(CLEANUP_TITLE)}]},
-        summary: {runs: [{text: tr(L('Removes video compression ' +
-                                         'artifacts: ',
-                                     'Retire les artefacts de compression ' +
-                                         'vidéo : ')) +
-                                 cleanupSummary()}]},
-        actionLabel: {runs: [{text: tr(CLEANUP_TITLE)}]},
-        serviceEndpoint: cleanupMenu(),
-        itemId: 'tizentube_video_cleanup_open_action',
-        trackingParams: 'null',
-        thumbnail: {thumbnails: [
-          {url: 'https://www.gstatic.com/ytlr/img/parent_code.png'}]}
-      }
-    };
-  }
-
-  function audioCategory() {
-    var title = tr(AUDIO_TITLE);
+  // The settings page only gets what has no other place: the home screen
+  // recommendations. Sound and picture are set from the player's settings
+  // panel (below), updates from the userscript's settings
+  // (tizentube_updates_script.h).
+  var LAUNCHER_CATEGORY = 'tizentube_launcher_category';
+  function launcherCategory() {
     return {
       settingCategoryCollectionRenderer: {
-        categoryId: 'tizentube_audio_category',
+        categoryId: LAUNCHER_CATEGORY,
         focused: false,
         trackingParams: 'null',
-        items: [{
-          settingActionRenderer: {
-            title: {runs: [{text: title}]},
-            summary: {runs: [{text: tr(L(
-                'Presets, 10-band equalizer, bass, compressor, ' +
-                    'normalization, spatial',
-                'Préréglages, égaliseur 10 bandes, basses, compresseur, ' +
-                    'normalisation, spatialisation'))}]},
-            actionLabel: {runs: [{text: title}]},
-            serviceEndpoint: audioMenu(),
-            itemId: 'tizentube_audio_open_action',
-            trackingParams: 'null',
-            thumbnail: {thumbnails: [
-              {url: 'https://www.gstatic.com/ytlr/img/parent_code.png'}]}
-          }
-        }].concat(window.__ttcLauncher ? [launcherSettingItem()] : [])
-            .concat(videoCleanupSupported() ? [cleanupSettingItem()] : [])
-            .concat(window.__ttcUpdates ? [window.__ttcUpdates.settingItem()] :
-                                          [])
+        items: [launcherSettingItem()]
       }
     };
   }
@@ -822,7 +791,7 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
       var category = response.items[i] &&
                      response.items[i].settingCategoryCollectionRenderer;
       if (!category) continue;
-      if (category.categoryId === 'tizentube_audio_category') return false;
+      if (category.categoryId === LAUNCHER_CATEGORY) return false;
       hasCategory = true;
     }
     return hasCategory;
@@ -1104,7 +1073,9 @@ inline constexpr char kTizenTubeAudioSettingsScript[] = R"JS((function() {
   JSON.parse = function() {
     var result = nativeParse.apply(this, arguments);
     try {
-      if (isSettingsPage(result)) result.items.unshift(audioCategory());
+      if (window.__ttcLauncher && isSettingsPage(result)) {
+        result.items.unshift(launcherCategory());
+      }
       if (result && result.streamingData &&
           Array.isArray(result.streamingData.adaptiveFormats)) {
         keepBestAudio(result.streamingData);

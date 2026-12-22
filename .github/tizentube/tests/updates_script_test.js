@@ -375,7 +375,12 @@ test('from a beta to the next one, then to the stable version', async () => {
 // Menus, through the hook of the settings script.
 const CHECK = { commandExecutorCommand: { commands: [{ customAction: { action: 'CHECK_FOR_UPDATES' } }] } };
 const press = (option) => option.compactLinkRenderer.serviceEndpoint;
-const ownMenu = (env) => env.api.settingItem().settingActionRenderer.serviceEndpoint.customAction.parameters;
+// The "Updates" menu, as its hook rebuilds it.
+const ownMenu = (env) => {
+  const parameters = { menuId: 'ttc-updates' };
+  env.api.refreshMenu(parameters);
+  return parameters;
+};
 
 async function menuEnv(opts) {
   const env = makeEnv(Object.assign({ withMenus: true }, opts));
@@ -394,20 +399,13 @@ test('back to stable with a beta installed: says why nothing is offered', async 
   assert.match(label(ownMenu(env).options[0]), /newer than the channel's latest \(2\.6\.6\)/);
 });
 
-test('settings page: version and channel, on both platforms', async () => {
+test('no entry of its own in the settings page, on both platforms', async () => {
   for (const android of [true, false]) {
     const env = await menuEnv({ android, version: '2.6.6', releases: CHANNELS });
     assert.strictEqual(JSON.parse(env.storage.get('ytaf-configuration')).ttcUpdateChannel, 'stable');
     const page = env.sandbox.JSON.parse(JSON.stringify({ title: { runs: [{ text: 'Settings' }] },
       items: [{ settingCategoryCollectionRenderer: { categoryId: 'x', items: [] } }] }));
-    const items = page.items[0].settingCategoryCollectionRenderer.items;
-    const entry = items[items.length - 1].settingActionRenderer;
-    assert.strictEqual(entry.title.runs[0].text, 'Updates');
-    assert.strictEqual(entry.summary.runs[0].text, 'Version 2.6.6 · Channel: Stable');
-    const menu = entry.serviceEndpoint.customAction.parameters;
-    assert.strictEqual(menu.menuHeader.subtitle, 'Installed version: 2.6.6');
-    assert.deepStrictEqual(Array.from(menu.options, label), ['Check for updates | Not checked yet',
-      'Stable channel [ttcUpdateChannel=stable]', 'Beta channel [ttcUpdateChannel=beta]']);
+    assert.strictEqual(page.items.length, 1);
   }
 });
 
@@ -419,6 +417,7 @@ test('"Check for updates": asks at once even if just checked, opens the menu, in
   assert.strictEqual(env.fetches.length, before + 1);
   assert.ok(env.commands.includes('tizentube-updater:check-now'));
   assert.strictEqual(menus(env).length, 1);
+  assert.strictEqual(menus(env)[0].menuHeader.subtitle, 'Installed version: 2.6.5');
   assert.strictEqual(label(menus(env)[0].options[0]),
       'Install version 2.6.6 | Downloading in the background');
   assert.strictEqual(toasts(env).length, 0);
@@ -457,7 +456,8 @@ test('the channel is also in the userscript\'s updater menu, once', async () => 
     { name: 'startup', value: 'enableUpdater' }] };
   await env.send({ customAction: { action: 'OPTIONS_SHOW', parameters } });
   await env.send({ customAction: { action: 'OPTIONS_SHOW', parameters } });
-  assert.strictEqual(parameters.options.length, 4);
+  assert.deepStrictEqual(Array.from(parameters.options.slice(2), label),
+      ['Stable channel [ttcUpdateChannel=stable]', 'Beta channel [ttcUpdateChannel=beta]']);
   const other = { options: [{ name: 'a', value: 'b' }] };
   await env.send({ customAction: { action: 'OPTIONS_SHOW', parameters: other } });
   assert.strictEqual(other.options.length, 1);
