@@ -26,6 +26,6 @@
 # tizentube_version_code must grow with every release for Android to accept the
 # update: X * 10000 + Y * 100 + Z.
 declare_args() {
-  tizentube_version_name = "2.6.7"
-  tizentube_version_code = "20607"
+  tizentube_version_name = "2.6.8"
+  tizentube_version_code = "20608"
 }
