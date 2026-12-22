@@ -42,6 +42,7 @@ struct float2 {
   float2 operator-(const float2& o) const { return float2(x - o.x, y - o.y); }
   float2 operator*(float s) const { return float2(x * s, y * s); }
   float2 operator/(float s) const { return float2(x / s, y / s); }
+  float2 operator*(const float2& o) const { return float2(x * o.x, y * o.y); }
   float2& operator+=(const float2& o) {
     x += o.x;
     y += o.y;
@@ -66,7 +67,16 @@ struct uint2 {
 
 inline int2::int2(const uint2& u) : x(int(u.x)), y(int(u.y)) {}
 
-enum class access { read, write };
+enum class access { read, write, sample };
+
+// Samplers: only the one the kernels use (normalized coordinates, clamp to
+// edge, bilinear).
+enum class coord { normalized };
+enum class address { clamp_to_edge };
+enum class filter { linear };
+struct sampler {
+  constexpr sampler(coord, address, filter) {}
+};
 
 // A plane: |channels| floats per pixel, as a Metal texture would return
 // them (unorm values in [0, 1], or raw floats for float textures).
@@ -94,6 +104,27 @@ struct texture2d {
     const float* v = plane->at(int(p.x), int(p.y));
     return float4(v[0], plane->channels > 1 ? v[1] : 0.f, 0.f, 1.f);
   }
+  // Bilinear, clamped to the edge, like the GPU's linear filter.
+  float4 sample(const sampler&, float2 uv) const {
+    const float fx = uv.x * plane->width - 0.5f;
+    const float fy = uv.y * plane->height - 0.5f;
+    const int x0 = int(std::floor(fx));
+    const int y0 = int(std::floor(fy));
+    const float ax = fx - x0;
+    const float ay = fy - y0;
+    float out[2] = {0.f, 0.f};
+    for (int c = 0; c < std::min(plane->channels, 2); c++) {
+      auto at = [&](int x, int y) {
+        x = std::min(std::max(x, 0), plane->width - 1);
+        y = std::min(std::max(y, 0), plane->height - 1);
+        return plane->at(x, y)[c];
+      };
+      const float top = at(x0, y0) * (1 - ax) + at(x0 + 1, y0) * ax;
+      const float bottom = at(x0, y0 + 1) * (1 - ax) + at(x0 + 1, y0 + 1) * ax;
+      out[c] = top * (1 - ay) + bottom * ay;
+    }
+    return float4(out[0], out[1], 0.f, 1.f);
+  }
   void write(float4 value, uint2 p) const {
     float* v = plane->at(int(p.x), int(p.y));
     // Like a unorm texture: stored values are clamped to [0, 1] and, for
@@ -119,6 +150,7 @@ inline float min(float a, float b) { return std::min(a, b); }
 inline float clamp(float v, float lo, float hi) {
   return std::min(std::max(v, lo), hi);
 }
+inline int min(int a, int b) { return std::min(a, b); }
 inline int clamp(int v, int lo, int hi) {
   return std::min(std::max(v, lo), hi);
 }

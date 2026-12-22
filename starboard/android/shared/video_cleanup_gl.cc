@@ -513,12 +513,8 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
         MakeVideoArtifactParams(active_level, height, true,
                                 VideoArtifactDepth::kEightBit,
                                 VideoArtifactDepth::kEightBit);
-    // Texture reads cost the most on TV GPUs: a 3x3 window at Light and
-    // Medium, 5x5 at Strong; fewer deband directions at the lighter levels.
-    //                                    Light Medium Strong
-    static constexpr float kLumaRadius[] = {0.f, 1.f, 1.f, 2.f};
-    static constexpr float kChromaRadius[] = {0.f, 1.f, 1.f, 2.f};
-    static constexpr float kDebandIterations[] = {0.f, 1.f, 2.f, 3.f};
+    // Texture reads cost the most on TV GPUs: the levels and the size set
+    // how many (see MakeVideoArtifactParams).
     if (timed) {
       glFinish();
     }
@@ -530,14 +526,14 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
                        GL_FALSE, transform.data());
     glUniform2f(glGetUniformLocation(gl.fused, "u_texel"), 1.f / width,
                 1.f / height);
-    glUniform3f(glGetUniformLocation(gl.fused, "u_luma"), luma.sigma_space,
-                luma.sigma_range, kLumaRadius[active_level]);
-    glUniform4f(glGetUniformLocation(gl.fused, "u_chroma"),
-                chroma.sigma_space, chroma.sigma_range, chroma.sigma_guide,
-                kChromaRadius[active_level]);
+    glUniform3f(glGetUniformLocation(gl.fused, "u_luma"), luma.outer_weight,
+                luma.sigma_range, static_cast<float>(luma.radius));
+    glUniform3f(glGetUniformLocation(gl.fused, "u_chroma"),
+                chroma.center_weight, chroma.sigma_range, chroma.sigma_guide);
     glUniform4f(glGetUniformLocation(gl.fused, "u_deband"),
                 luma.deband_threshold, chroma.deband_threshold,
-                luma.deband_radius, kDebandIterations[active_level]);
+                luma.deband_radius,
+                static_cast<float>(luma.deband_iterations));
     glDrawArrays(GL_TRIANGLES, 0, 3);
     if (timed) {
       stage("frame: finish");

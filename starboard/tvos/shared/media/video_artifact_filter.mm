@@ -141,21 +141,15 @@ struct VideoArtifactFilter::State {
   std::string setup_error;
   id<MTLDevice> device = nil;
   id<MTLCommandQueue> queue = nil;
-  id<MTLComputePipelineState> smooth_luma = nil;
-  id<MTLComputePipelineState> guide = nil;
-  id<MTLComputePipelineState> smooth_chroma = nil;
-  id<MTLComputePipelineState> deband_luma = nil;
-  id<MTLComputePipelineState> deband_chroma = nil;
+  id<MTLComputePipelineState> clean_luma = nil;
+  id<MTLComputePipelineState> clean_chroma = nil;
   CVMetalTextureCacheRef cache = nullptr;
 
-  // Output frames and work textures, for the current size and format.
+  // Output frames, for the current size and format.
   CVPixelBufferPoolRef pool = nullptr;
   int pool_width = 0;
   int pool_height = 0;
   OSType pool_format = 0;
-  id<MTLTexture> smoothed_luma = nil;
-  id<MTLTexture> smoothed_chroma = nil;
-  id<MTLTexture> guide_texture = nil;
 
   // The current stream (size, formats, level chosen): speed is measured
   // for it.
@@ -190,9 +184,6 @@ struct VideoArtifactFilter::State {
     }
     pool_width = pool_height = 0;
     pool_format = 0;
-    smoothed_luma = nil;
-    smoothed_chroma = nil;
-    guide_texture = nil;
   }
 
   id<MTLComputePipelineState> Pipeline(id<MTLLibrary> library,
@@ -240,13 +231,9 @@ struct VideoArtifactFilter::State {
                     << [[error localizedDescription] UTF8String];
       return false;
     }
-    smooth_luma = Pipeline(library, @"ttc_smooth_luma");
-    guide = Pipeline(library, @"ttc_guide");
-    smooth_chroma = Pipeline(library, @"ttc_smooth_chroma");
-    deband_luma = Pipeline(library, @"ttc_deband_luma");
-    deband_chroma = Pipeline(library, @"ttc_deband_chroma");
-    if (!smooth_luma || !guide || !smooth_chroma || !deband_luma ||
-        !deband_chroma) {
+    clean_luma = Pipeline(library, @"ttc_clean_luma");
+    clean_chroma = Pipeline(library, @"ttc_clean_chroma");
+    if (!clean_luma || !clean_chroma) {
       return false;
     }
     CVReturn result = CVMetalTextureCacheCreate(kCFAllocatorDefault, NULL,
@@ -259,9 +246,8 @@ struct VideoArtifactFilter::State {
     return true;
   }
 
-  // Output pool and work textures for |width|×|height| frames of |format|.
-  bool PrepareBuffers(int buffer_width, int buffer_height, OSType format,
-                      size_t chroma_width, size_t chroma_height) {
+  // Output pool for |width|×|height| frames of |format|.
+  bool PrepareBuffers(int buffer_width, int buffer_height, OSType format) {
     if (pool && pool_width == buffer_width && pool_height == buffer_height &&
         pool_format == format) {
       return true;
@@ -279,35 +265,6 @@ struct VideoArtifactFilter::State {
         &pool);
     if (result != kCVReturnSuccess || !pool) {
       pool = nullptr;
-      return false;
-    }
-    MTLTextureDescriptor* luma = [MTLTextureDescriptor
-        texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float
-                                     width:buffer_width
-                                    height:buffer_height
-                                 mipmapped:NO];
-    luma.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-    luma.storageMode = MTLStorageModePrivate;
-    MTLTextureDescriptor* chroma = [MTLTextureDescriptor
-        texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float
-                                     width:chroma_width
-                                    height:chroma_height
-                                 mipmapped:NO];
-    chroma.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-    chroma.storageMode = MTLStorageModePrivate;
-    smoothed_luma = [device newTextureWithDescriptor:luma];
-    smoothed_chroma = [device newTextureWithDescriptor:chroma];
-    MTLTextureDescriptor* guide_descriptor = [MTLTextureDescriptor
-        texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float
-                                     width:chroma_width
-                                    height:chroma_height
-                                 mipmapped:NO];
-    guide_descriptor.usage =
-        MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-    guide_descriptor.storageMode = MTLStorageModePrivate;
-    guide_texture = [device newTextureWithDescriptor:guide_descriptor];
-    if (!smoothed_luma || !smoothed_chroma || !guide_texture) {
-      ReleasePool();
       return false;
     }
     pool_width = buffer_width;
@@ -382,8 +339,7 @@ CVPixelBufferRef VideoArtifactFilter::Process(CVPixelBufferRef source,
 
   const size_t chroma_width = CVPixelBufferGetWidthOfPlane(source, 1);
   const size_t chroma_height = CVPixelBufferGetHeightOfPlane(source, 1);
-  if (!s.PrepareBuffers(width, height, output, chroma_width,
-                        chroma_height)) {
+  if (!s.PrepareBuffers(width, height, output)) {
     s.Report("not enough memory for " + Size(width, height));
     return nullptr;
   }
@@ -431,33 +387,19 @@ CVPixelBufferRef VideoArtifactFilter::Process(CVPixelBufferRef source,
         id<MTLCommandBuffer> commands = [s.queue commandBuffer];
         id<MTLComputeCommandEncoder> encoder =
             [commands computeCommandEncoder];
-        // 1. Smoothing, luma then chroma (guided by the decoded luma, brought
-        // to the chroma size once instead of at every chroma tap).
+        // One pass per plane, decoded frame -> output frame (no work
+        // texture). Chroma reads the decoded luma as its guide.
         [encoder setTexture:in_luma.texture atIndex:0];
-        [encoder setTexture:s.smoothed_luma atIndex:1];
-        [encoder setBytes:&luma_params length:sizeof(luma_params) atIndex:0];
-        s.Dispatch(encoder, s.smooth_luma, width, height);
-        [encoder setTexture:in_luma.texture atIndex:0];
-        [encoder setTexture:s.guide_texture atIndex:1];
-        [encoder setBytes:&chroma_params
-                   length:sizeof(chroma_params)
-                  atIndex:0];
-        s.Dispatch(encoder, s.guide, chroma_width, chroma_height);
-        [encoder setTexture:in_chroma.texture atIndex:0];
-        [encoder setTexture:s.smoothed_chroma atIndex:1];
-        [encoder setTexture:s.guide_texture atIndex:2];
-        s.Dispatch(encoder, s.smooth_chroma, chroma_width, chroma_height);
-        // 2. Deband and rounding to the output.
-        [encoder setTexture:s.smoothed_luma atIndex:0];
         [encoder setTexture:out_luma.texture atIndex:1];
         [encoder setBytes:&luma_params length:sizeof(luma_params) atIndex:0];
-        s.Dispatch(encoder, s.deband_luma, width, height);
-        [encoder setTexture:s.smoothed_chroma atIndex:0];
+        s.Dispatch(encoder, s.clean_luma, width, height);
+        [encoder setTexture:in_chroma.texture atIndex:0];
         [encoder setTexture:out_chroma.texture atIndex:1];
+        [encoder setTexture:in_luma.texture atIndex:2];
         [encoder setBytes:&chroma_params
                    length:sizeof(chroma_params)
                   atIndex:0];
-        s.Dispatch(encoder, s.deband_chroma, chroma_width, chroma_height);
+        s.Dispatch(encoder, s.clean_chroma, chroma_width, chroma_height);
         [encoder endEncoding];
         [commands commit];
         // The decoder's callback waits, like it does for the upscaler.

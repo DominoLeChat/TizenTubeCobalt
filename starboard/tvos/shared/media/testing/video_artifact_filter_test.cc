@@ -229,17 +229,60 @@ TEST(VideoArtifactFilterTest, DistancesFollowTheResolution) {
             MakeVideoArtifactParams(3, 1080, false, k8, k8).sigma_range);
 }
 
-// Cost: 3x3 windows except Strong's luma (5x5); fewer deband directions at
-// the lighter levels.
+// Cost: texture reads per pixel (center, 4 per smoothing ring, 2 per
+// deband direction). Above 1080p the levels read less.
+int Reads(const VideoArtifactParams& p) {
+  return 1 + 4 * p.radius + 2 * p.deband_iterations;
+}
+
 TEST(VideoArtifactFilterTest, LighterLevelsReadFewerPixels) {
-  EXPECT_EQ(MakeVideoArtifactParams(1, 1080, false, k8, k8).radius, 1);
-  EXPECT_EQ(MakeVideoArtifactParams(2, 1080, false, k8, k8).radius, 1);
-  EXPECT_EQ(MakeVideoArtifactParams(3, 1080, false, k8, k8).radius, 2);
-  EXPECT_EQ(MakeVideoArtifactParams(3, 1080, true, k8, k8).radius, 1);
-  EXPECT_EQ(MakeVideoArtifactParams(1, 1080, false, k8, k8).deband_iterations,
-            2);
-  EXPECT_EQ(MakeVideoArtifactParams(3, 1080, false, k8, k8).deband_iterations,
-            4);
+  const int expected_1080[] = {7, 9, 15};
+  const int expected_2160[] = {3, 7, 9};
+  for (int level = 1; level <= 3; level++) {
+    EXPECT_EQ(Reads(MakeVideoArtifactParams(level, 1080, false, k8, k8)),
+              expected_1080[level - 1]);
+    EXPECT_EQ(Reads(MakeVideoArtifactParams(level, 1440, false, k8, k8)),
+              expected_2160[level - 1]);
+    EXPECT_EQ(Reads(MakeVideoArtifactParams(level, 2160, false, k8, k8)),
+              expected_2160[level - 1]);
+    // Chroma, a quarter of the pixels (plus the luma guide: 1 + 4 per
+    // ring): at most 4 reads per luma pixel.
+    const VideoArtifactParams chroma =
+        MakeVideoArtifactParams(level, 2160, true, k8, k8);
+    EXPECT_LE(Reads(chroma) + 1 + 4 * chroma.radius, 14);
+  }
+}
+
+TEST(VideoArtifactFilterTest, FourKLightStillDebands) {
+  // Above 1080p, Light only debands: bands still turn into a gradient and
+  // edges stay sharp.
+  constexpr int kW = 96;
+  constexpr int kH = 1440;
+  CpuFrame in = MakeFrame(kW, kH);
+  for (int y = 0; y < kH; y++) {
+    for (int x = 0; x < kW; x++) {
+      *in.y.at(x, y) =
+          (x < 80 ? std::round(60.f + x / 24) : 200.f) / 255.f;
+    }
+  }
+  for (float& v : in.uv.data) v = 128.f / 255.f;
+  CpuFrame out = MakeFrame(kW, kH);
+  RunCpuFilter(in, out, 1, k8, k10);
+  int distinct_in = 0;
+  int distinct_out = 0;
+  float previous_in = -1;
+  float previous_out = -1;
+  const int y = kH / 2;
+  for (int x = 8; x < 72; x++) {
+    const float v_in = *in.y.at(x, y);
+    const float v_out = Code10(*out.y.at(x, y));
+    distinct_in += v_in != previous_in;
+    distinct_out += v_out != previous_out;
+    previous_in = v_in;
+    previous_out = v_out;
+  }
+  EXPECT_GT(distinct_out, distinct_in * 2);
+  EXPECT_NEAR(Code10(*out.y.at(85, y)), 800.f, 1.f);
 }
 
 }  // namespace

@@ -25,15 +25,20 @@ struct VideoArtifactParams {
   float out_step;
   float out_unit;
   float out_max;
-  float sigma_space;
+  // Weight of the outer ring of the smoothing (radius 2) next to the inner
+  // one.
+  float outer_weight;
   float sigma_range;
   float deband_threshold;
   float deband_radius;
   float sigma_guide;
+  // Deband directions (2 reads each), 0 = deband off.
   int deband_iterations;
-  // Bilateral window radius: 1 = 3x3, 2 = 5x5.
+  // Smoothing rings: 0 = no smoothing, 1 = the 3x3 neighbourhood (4
+  // filtered reads), 2 = also out to 5x5 (4 more).
   int radius;
-  int padding2;
+  // Weight of the pixel itself in the smoothing (the blocks weigh 1).
+  float center_weight;
 };
 static_assert(sizeof(VideoArtifactParams) == 48, "matches the Metal struct");
 
@@ -64,13 +69,23 @@ inline VideoArtifactParams MakeVideoArtifactParams(int level,
   static constexpr float kLumaThreshold[] = {0.f, 1.5f, 2.f, 3.f};
   static constexpr float kChromaThreshold[] = {0.f, 1.5f, 2.5f, 3.5f};
   static constexpr float kRadius[] = {0.f, 12.f, 16.f, 20.f};
-  // Cost: texture reads dominate. Light and Medium use a 3x3 window
-  // (9 reads instead of 25) and fewer deband directions; Strong keeps the
-  // 5x5 window on luma. Chroma, at half resolution, stays 3x3 (it covers
-  // 6x6 luma pixels).
-  static constexpr int kLumaWindow[] = {0, 1, 1, 2};
-  static constexpr int kIterations[] = {0, 2, 3, 4};
+  // Cost: texture reads are almost all of it. Each smoothing ring is 4
+  // bilinear reads (each the mean of 2 or 4 pixels, for the price of one),
+  // each deband direction 2. Reads per luma pixel, center included:
+  //                          Light Medium Strong
+  //   up to 1080p:             7     9      15
+  //   above 1080p:             3     7       9
+  // (v2.6.6 read 17/21/41 at any size, exp() per read, plus a work
+  // texture written and read again.)
+  // Above 1080p there are 2 to 4 times more pixels, and each artifact
+  // covers more of them, so a small window does less: Light only debands.
+  static constexpr int kLumaRings[] = {0, 1, 1, 2};
+  static constexpr int kLumaRingsLarge[] = {0, 0, 1, 1};
+  static constexpr int kIterations[] = {0, 1, 2, 3};
+  static constexpr int kIterationsLarge[] = {0, 1, 1, 2};
+  static constexpr int kChromaIterations[] = {0, 1, 1, 2};
   level = std::clamp(level, 0, 3);
+  const bool large = video_height > 1200;
   const float scale = std::clamp(video_height / 1080.f, 0.25f, 2.f);
 
   VideoArtifactParams p = {};
@@ -87,16 +102,25 @@ inline VideoArtifactParams MakeVideoArtifactParams(int level,
   }
   // Chroma is at half resolution.
   const float plane_scale = chroma ? scale / 2.f : scale;
-  // The 5x5 window covers 10x10 luma pixels on the chroma plane: its full
-  // width is useful there. On luma it grows with the resolution.
-  p.sigma_space = chroma ? 1.5f : std::clamp(1.5f * scale, 1.f, 2.f);
+  p.outer_weight = 0.5f;
+  p.center_weight = 1.f;
   p.sigma_range = (chroma ? kChromaRange : kLumaRange)[level] * 4.f;
   p.sigma_guide = chroma ? kGuide[level] * 4.f : 0.f;
   p.deband_threshold =
       (chroma ? kChromaThreshold : kLumaThreshold)[level] * 4.f;
   p.deband_radius = std::max(2.f, kRadius[level] * plane_scale);
-  p.deband_iterations = kIterations[level];
-  p.radius = chroma ? (level == 0 ? 0 : 1) : kLumaWindow[level];
+  if (chroma) {
+    // A quarter of the pixels: one ring covers 6x6 luma pixels. The pixel
+    // itself counts less than on luma (it is already in each 2x2 block):
+    // chroma carries little detail and the worst blotches.
+    // Above 1080p, Light leaves chroma to the deband, like luma.
+    p.radius = level == 0 || (large && level == 1) ? 0 : 1;
+    p.center_weight = 0.25f;
+    p.deband_iterations = kChromaIterations[level];
+  } else {
+    p.radius = (large ? kLumaRingsLarge : kLumaRings)[level];
+    p.deband_iterations = (large ? kIterationsLarge : kIterations)[level];
+  }
   return p;
 }
 
