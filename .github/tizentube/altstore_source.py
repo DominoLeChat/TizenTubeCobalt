@@ -3,8 +3,8 @@
 
 An AltStore source is a JSON file that sideloading tools (ATVLoadly, AltStore,
 SideStore...) read to find an app and its updates. This one lists the GitHub
-releases vX.Y.Z that have TizenTube-Cobalt-tvOS.ipa attached, newest first.
-The stable channel (default) leaves pre-releases out; the beta channel has
+releases vX.Y.Z (and vX.Y.Z-beta.N) that have TizenTube-Cobalt-tvOS.ipa
+attached, newest first. The stable channel (default) leaves pre-releases out; the beta channel has
 them too. Drafts and test builds (other tags) are never listed.
 
 The newest IPA is downloaded once to read its Info.plist (bundle identifier,
@@ -31,7 +31,9 @@ import zipfile
 
 IPA_NAME = "TizenTube-Cobalt-tvOS.ipa"
 BUNDLE_ID = "io.github.dominolechat.tizentube"
-SEMVER_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+VERSION_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$")
+# Sorts after every beta of the same version.
+STABLE = 99
 
 
 def gh_api(path):
@@ -52,10 +54,10 @@ def list_releases(repo):
 
 
 def ipa_releases(releases, beta):
-  """The channel's releases vX.Y.Z with the IPA attached, newest version first."""
+  """The channel's releases with the IPA attached, newest version first."""
   found = []
   for release in releases:
-    match = SEMVER_TAG.match(release.get("tag_name", ""))
+    match = VERSION_TAG.match(release.get("tag_name", ""))
     if not match or release.get("draft"):
       continue
     if release.get("prerelease") and not beta:
@@ -64,7 +66,8 @@ def ipa_releases(releases, beta):
                   if a.get("name") == IPA_NAME and a.get("state") == "uploaded"),
                  None)
     if asset:
-      found.append((tuple(int(n) for n in match.groups()), release, asset))
+      version = tuple(int(n or STABLE) for n in match.groups())
+      found.append((version, release, asset))
   found.sort(key=lambda item: item[0], reverse=True)
   return [(release, asset) for _, release, asset in found]
 
@@ -95,6 +98,7 @@ def build_source(repo, releases, info, beta):
   versions = []
   for index, (release, asset) in enumerate(releases):
     version = release["tag_name"][1:]
+    # The real build number (CFBundleVersion) of the newest one is set below.
     entry = {
         "version": version,
         "buildVersion": version,

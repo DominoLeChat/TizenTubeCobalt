@@ -183,6 +183,12 @@ test('version comparison', () => {
   assert.ok(!api._isNewer('v2.1.0', '2.1.1'));
   assert.ok(!api._isNewer('badge-4k-test1', '2.1.1'));
   assert.ok(!api._isNewer('v2.2.0', ''));
+  // Betas come before their stable version.
+  const order = ['v2.6.6', 'v2.6.7-beta.1', 'v2.6.7-beta.2', 'v2.6.7-beta.10', 'v2.6.7', 'v2.6.8-beta.1'];
+  order.forEach((a, i) => order.forEach((b, j) =>
+    assert.strictEqual(api._isNewer(a, b.slice(1)), i > j, `${a} > ${b}`)));
+  assert.ok(!api._isNewer('v2.6.7-beta.0', '2.6.6'));
+  assert.ok(!api._isNewer('v2.6.7-rc.1', '2.6.6'));
 });
 
 test('no request during startup, banner after the first check', async () => {
@@ -310,8 +316,8 @@ test('userscript: always up to date on Apple TV; other requests are untouched', 
 
 // ---------------------------------------------------------------------------
 // Channels.
-const CHANNELS = [rel('cleanup-test1', true), rel('v2.7.1', true, ['TizenTubeCobalt-v2.7.1.apk']),
-  rel('v2.6.6'), rel('v2.7.0', true)];
+const CHANNELS = [rel('cleanup-test1', true), rel('v2.7.0-beta.2', true, ['TizenTubeCobalt-v2.7.0-beta.2.apk']),
+  rel('v2.6.6'), rel('v2.7.0-beta.1', true)];
 
 test('stable channel by default: pre-releases are never offered', async () => {
   for (const android of [true, false]) {
@@ -328,12 +334,12 @@ test('beta channel: highest version this device can install', async () => {
   const storage = { 'ytaf-configuration': '{"ttcUpdateChannel":"beta"}' };
   const tv = makeEnv({ version: '2.6.6', releases: CHANNELS, storage });
   await tv.advance(61 * 1000);
-  // 2.7.1 has no Apple TV app yet.
-  assert.match(tv.text(), /Update available: TizenTube Cobalt 2\.7\.0 \(beta\)/);
+  // 2.7.0-beta.2 has no Apple TV app yet.
+  assert.match(tv.text(), /Update available: TizenTube Cobalt 2\.7\.0 beta 1/);
   const android = makeEnv({ android: true, version: '2.6.6', releases: CHANNELS, storage });
   await android.advance(61 * 1000);
-  assert.strictEqual(android.api.state().saved.latest.version, '2.7.1');
-  assert.strictEqual(android.api.state().saved.latest.url, 'https://x/v2.7.1/TizenTubeCobalt-v2.7.1.apk');
+  assert.strictEqual(android.api.state().saved.latest.version, '2.7.0-beta.2');
+  assert.strictEqual(android.api.state().saved.latest.url, 'https://x/v2.7.0-beta.2/TizenTubeCobalt-v2.7.0-beta.2.apk');
   assert.ok(!android.banner(), 'the banner is for Apple TV');
 });
 
@@ -343,11 +349,26 @@ test('changing the channel tells the app, checks at once and says the result', a
   choose(env, 'ttcUpdateChannel', 'beta');
   await env.advance(1100);
   assert.ok(env.commands.includes('tizentube-updater:channel:beta'));
-  assert.deepStrictEqual(toasts(env), ['Update channel: Beta | Update available: 2.7.1 (beta)']);
+  assert.deepStrictEqual(toasts(env), ['Update channel: Beta | Update available: 2.7.0 beta 2']);
   choose(env, 'ttcUpdateChannel', 'stable');
   await env.advance(1100);
   assert.deepStrictEqual(toasts(env).slice(1), ['Update channel: Stable | No update available']);
   assert.strictEqual(env.fetches.length, 3);
+});
+
+test('from a beta to the next one, then to the stable version', async () => {
+  const storage = { 'ytaf-configuration': '{"ttcUpdateChannel":"beta"}' };
+  const releases = [rel('v2.6.7-beta.2', true), rel('v2.6.7-beta.1', true), rel('v2.6.6')];
+  let tv = makeEnv({ version: '2.6.7-beta.1', releases, storage });
+  await tv.advance(61 * 1000);
+  assert.match(tv.text(), /Update available: TizenTube Cobalt 2\.6\.7 beta 2/);
+  assert.match(tv.text(), /Installed version: 2\.6\.7 beta 1\./);
+  for (const channel of ['beta', 'stable']) {
+    tv = makeEnv({ version: '2.6.7-beta.2', releases: [rel('v2.6.7')].concat(releases),
+      storage: { 'ytaf-configuration': `{"ttcUpdateChannel":"${channel}"}` } });
+    await tv.advance(61 * 1000);
+    assert.match(tv.text(), /Update available: TizenTube Cobalt 2\.6\.7 \|/);
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -368,7 +389,7 @@ async function menuEnv(opts) {
 }
 
 test('back to stable with a beta installed: says why nothing is offered', async () => {
-  const env = await menuEnv({ version: '2.7.0', releases: CHANNELS });
+  const env = await menuEnv({ version: '2.7.0-beta.1', releases: CHANNELS });
   await env.api.checkNow();
   assert.match(label(ownMenu(env).options[0]), /newer than the channel's latest \(2\.6\.6\)/);
 });

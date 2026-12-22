@@ -32,9 +32,13 @@ import org.junit.runners.JUnit4;
 public class ReleaseVersionsTest {
   @Test
   public void testParse() {
-    assertArrayEquals(new int[] {2, 0, 7}, ReleaseVersions.parse("v2.0.7"));
-    assertArrayEquals(new int[] {2, 0, 7}, ReleaseVersions.parse("2.0.7"));
-    assertArrayEquals(new int[] {10, 12, 3}, ReleaseVersions.parse(" v10.12.3 "));
+    assertArrayEquals(new int[] {2, 0, 7, 99}, ReleaseVersions.parse("v2.0.7"));
+    assertArrayEquals(new int[] {2, 0, 7, 99}, ReleaseVersions.parse("2.0.7"));
+    assertArrayEquals(new int[] {10, 12, 3, 99}, ReleaseVersions.parse(" v10.12.3 "));
+    assertArrayEquals(new int[] {2, 6, 7, 2}, ReleaseVersions.parse("v2.6.7-beta.2"));
+    assertNull(ReleaseVersions.parse("v2.6.7-beta.0"));
+    assertNull(ReleaseVersions.parse("v2.6.7-beta.99"));
+    assertNull(ReleaseVersions.parse("v2.6.7-rc.1"));
     assertNull(ReleaseVersions.parse(null));
     assertNull(ReleaseVersions.parse(""));
     assertNull(ReleaseVersions.parse("v2.0"));
@@ -50,6 +54,13 @@ public class ReleaseVersionsTest {
     assertTrue(ReleaseVersions.isNewer("v3.0.0", "2.9.9"));
     assertFalse(ReleaseVersions.isNewer("v2.0.7", "2.0.7"));
     assertFalse(ReleaseVersions.isNewer("v2.0.6", "2.0.7"));
+    // Betas come before their stable version.
+    assertTrue(ReleaseVersions.isNewer("v2.6.7-beta.1", "2.6.6"));
+    assertTrue(ReleaseVersions.isNewer("v2.6.7-beta.10", "2.6.7-beta.2"));
+    assertTrue(ReleaseVersions.isNewer("v2.6.7", "2.6.7-beta.10"));
+    assertTrue(ReleaseVersions.isNewer("v2.6.8-beta.1", "2.6.7"));
+    assertFalse(ReleaseVersions.isNewer("v2.6.7-beta.2", "2.6.7"));
+    assertFalse(ReleaseVersions.isNewer("v2.6.7-beta.2", "2.6.7-beta.2"));
     // Malformed tags or versions never trigger an update.
     assertFalse(ReleaseVersions.isNewer("nightly", "2.0.7"));
     assertFalse(ReleaseVersions.isNewer("v2.0.8", "unknown"));
@@ -68,9 +79,10 @@ public class ReleaseVersionsTest {
 
   @Test
   public void testVersionCodeMatchesReleaseWorkflow() {
-    // .github/workflows/tizentube_apk.yaml: major * 10000 + minor * 100 + patch.
-    assertEquals(20007L, ReleaseVersions.versionCodeOf("v2.0.7"));
-    assertEquals(20100L, ReleaseVersions.versionCodeOf("2.1.0"));
+    // .github/workflows/tizentube_apk.yaml.
+    assertEquals(2060702L, ReleaseVersions.versionCodeOf("v2.6.7-beta.2"));
+    assertEquals(2060799L, ReleaseVersions.versionCodeOf("2.6.7"));
+    assertEquals(2060801L, ReleaseVersions.versionCodeOf("2.6.8-beta.1"));
     assertEquals(-1L, ReleaseVersions.versionCodeOf("2.1"));
   }
 

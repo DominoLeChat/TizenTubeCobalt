@@ -22,10 +22,9 @@ namespace blink {
 //
 // Channels (setting ttcUpdateChannel in the userscript's configuration):
 //  - "stable" (default): the latest GitHub release that is not a pre-release;
-//  - "beta": the highest version, pre-releases included. A beta is a
-//    pre-release vX.Y.Z that becomes the stable release once it is approved
-//    (.github/workflows/tizentube_promote.yaml), so a beta user already has
-//    the stable version when it comes out.
+//  - "beta": the highest version, pre-releases included. Betas are tagged
+//    vX.Y.Z-beta.N and come before the stable vX.Y.Z, which beta users get
+//    too.
 //
 // The menu opens from the settings page (tizentube_audio_settings_script.h
 // adds the entry). The channel is also added to the TizenTube userscript's own
@@ -126,17 +125,20 @@ inline constexpr char kTizenTubeUpdatesScript[] = R"JS((function() {
 
   // ---------------------------------------------------------------------
   // Versions.
+  // X.Y.Z, or X.Y.Z-beta.N (N from 1 to 98), which comes before X.Y.Z.
   function parseVersion(v) {
-    var m = /^v?(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/.exec(String(v || '').trim());
-    return m ? [+m[1], +m[2], +m[3]] : null;
+    var m = /^v?(\d{1,4})\.(\d{1,4})\.(\d{1,4})(?:-beta\.([1-9]\d?))?$/.exec(
+        String(v || '').trim());
+    if (!m || m[4] === '99') return null;
+    return [+m[1], +m[2], +m[3], m[4] ? +m[4] : 99];
   }
 
-  // True when `candidate` is a strictly newer X.Y.Z than `current`; anything
-  // that is not X.Y.Z is never newer (same rule as the Android updater).
+  // True when `candidate` is strictly newer than `current`; anything else
+  // than these versions is never newer (same rule as ReleaseVersions.java).
   function isNewer(candidate, current) {
     var a = parseVersion(candidate), b = parseVersion(current);
     if (!a || !b) return false;
-    for (var i = 0; i < 3; i++) {
+    for (var i = 0; i < a.length; i++) {
       if (a[i] !== b[i]) return a[i] > b[i];
     }
     return false;
@@ -191,7 +193,7 @@ inline constexpr char kTizenTubeUpdatesScript[] = R"JS((function() {
     });
   }
 
-  // The highest vX.Y.Z of `releases` that this device can install, or null.
+  // The highest version of `releases` that this device can install, or null.
   // Test builds (other tags) and drafts are left out.
   function pickRelease(releases) {
     var best = null;
@@ -252,7 +254,6 @@ inline constexpr char kTizenTubeUpdatesScript[] = R"JS((function() {
         state.lastCheck = Date.now();
         state.latest = release ? {
           version: String(release.tag_name).replace(/^v/, ''),
-          beta: release.prerelease === true,
           url: canInstall ? apkUrl(release) : ''
         } : null;
         save();
@@ -284,8 +285,7 @@ inline constexpr char kTizenTubeUpdatesScript[] = R"JS((function() {
         since < REMIND_AFTER_MS) {
       return;
     }
-    pending = {version: latest.version, beta: latest.beta,
-               installed: installedVersion()};
+    pending = {version: latest.version, installed: installedVersion()};
     showWhenIdle();
   }
 
@@ -315,8 +315,9 @@ inline constexpr char kTizenTubeUpdatesScript[] = R"JS((function() {
     show(notice);
   }
 
-  function versionLabel(release) {
-    return release.version + (release.beta ? L(' (beta)', ' (bêta)') : '');
+  // "2.6.7-beta.2" as "2.6.7 beta 2".
+  function versionLabel(version) {
+    return String(version || '?').replace('-beta.', L(' beta ', ' bêta '));
   }
 
   function hide() {
@@ -342,11 +343,11 @@ inline constexpr char kTizenTubeUpdatesScript[] = R"JS((function() {
     var title = document.createElement('div');
     title.textContent = L('Update available: TizenTube Cobalt ',
                           'Mise à jour disponible : TizenTube Cobalt ') +
-        versionLabel(notice);
+        versionLabel(notice.version);
     title.style.cssText = 'font-size:2.8vh;font-weight:500;margin-bottom:0.9vh';
     var body = document.createElement('div');
     body.textContent = L('Installed version: ', 'Version installée : ') +
-        (notice.installed || '?') +
+        versionLabel(notice.installed) +
         L('. Install the new version with ATVLoadly or from your Mac ' +
               '(install-apple-tv.sh).',
           '. Installez la nouvelle version avec ATVLoadly ou depuis votre ' +
@@ -379,16 +380,16 @@ inline constexpr char kTizenTubeUpdatesScript[] = R"JS((function() {
 
   function availableTitle(latest) {
     return L('Update available: ', 'Mise à jour disponible : ') +
-        versionLabel(latest);
+        versionLabel(latest.version);
   }
 
   function upToDateText() {
     var latest = state.latest;
     if (latest && isNewer(installedVersion(), latest.version)) {
       return L('Installed version newer than the channel\'s latest (' +
-                   latest.version + '): the next one will be offered',
+                   versionLabel(latest.version) + '): the next one will be offered',
                'Version installée plus récente que la dernière du canal (' +
-                   latest.version + ') : la prochaine sera proposée');
+                   versionLabel(latest.version) + ') : la prochaine sera proposée');
     }
     return L('No update available', 'Aucune mise à jour disponible');
   }
@@ -446,7 +447,8 @@ inline constexpr char kTizenTubeUpdatesScript[] = R"JS((function() {
     var options = [];
     if (latest && canInstall) {
       options.push(item(L('Install version ', 'Installer la version ') +
-                            versionLabel(latest), statusText(), 'install'));
+                            versionLabel(latest.version),
+                        statusText(), 'install'));
     } else if (latest) {
       options.push(item(availableTitle(latest), statusText(), 'check'));
     }
@@ -465,7 +467,7 @@ inline constexpr char kTizenTubeUpdatesScript[] = R"JS((function() {
       menuHeader: {
         title: L('Updates', 'Mises à jour'),
         subtitle: L('Installed version: ', 'Version installée : ') +
-            (installedVersion() || '?')
+            versionLabel(installedVersion())
       }
     }}};
   }
@@ -477,7 +479,7 @@ inline constexpr char kTizenTubeUpdatesScript[] = R"JS((function() {
     return {
       settingActionRenderer: {
         title: {runs: [{text: title}]},
-        summary: {runs: [{text: 'Version ' + (installedVersion() || '?') +
+        summary: {runs: [{text: 'Version ' + versionLabel(installedVersion()) +
             L(' · Channel: ', ' · Canal : ') + channelName() +
             (latest ? ' · ' + availableTitle(latest) : '')}]},
         actionLabel: {runs: [{text: title}]},
@@ -505,7 +507,7 @@ inline constexpr char kTizenTubeUpdatesScript[] = R"JS((function() {
       if (latest || fromOwnMenu) resolveCommand(menuCommand(fromOwnMenu));
       if (!latest) {
         toast(upToDateText(), L('Installed version: ', 'Version installée : ') +
-            installedVersion() + L(' · Channel: ', ' · Canal : ') +
+            versionLabel(installedVersion()) + L(' · Channel: ', ' · Canal : ') +
             channelName());
       }
     });
@@ -518,7 +520,7 @@ inline constexpr char kTizenTubeUpdatesScript[] = R"JS((function() {
     native(latest.url);
     if (!ready) {
       toast(L('Downloading version ', 'Téléchargement de la version ') +
-                latest.version,
+                versionLabel(latest.version),
             L('The installation starts when it is done',
               'L\'installation démarre dès qu\'il est terminé'));
     }
@@ -678,7 +680,7 @@ inline constexpr char kTizenTubeUpdatesScript[] = R"JS((function() {
     checkNow: function() { return check(true); },
     preview: function() {
       show({version: (state.latest && state.latest.version) || '9.9.9',
-            beta: channel() === 'beta', installed: installedVersion()});
+            installed: installedVersion()});
     },
     state: function() {
       return nativeParse(nativeStringify({

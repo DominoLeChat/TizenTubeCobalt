@@ -22,7 +22,8 @@ import java.util.regex.Pattern;
 /**
  * Release tag and APK asset rules of the TizenTube Cobalt in-app updater.
  *
- * <p>Releases are tagged vMAJOR.MINOR.PATCH. Since v2.3.0 they carry one universal APK for 32-bit
+ * <p>Releases are tagged vMAJOR.MINOR.PATCH, and the betas that come before one
+ * vMAJOR.MINOR.PATCH-beta.N: 2.6.7-beta.1 &lt; 2.6.7-beta.2 &lt; 2.6.7 &lt; 2.6.8-beta.1. Since v2.3.0 they carry one universal APK for 32-bit
  * and 64-bit ARM, TizenTubeCobalt-vX.Y.Z.apk, plus copies of it named like the per-architecture
  * APKs of earlier releases (TizenTubeCobalt-vX.Y.Z-arm.apk and -arm64.apk) for the updaters of
  * v2.1.x, see .github/workflows/tizentube_apk.yaml. No Android dependency, so the rules are unit
@@ -30,11 +31,17 @@ import java.util.regex.Pattern;
  */
 public final class ReleaseVersions {
   private static final Pattern VERSION =
-      Pattern.compile("^v?(\\d{1,4})\\.(\\d{1,4})\\.(\\d{1,4})$");
+      Pattern.compile("^v?(\\d{1,4})\\.(\\d{1,4})\\.(\\d{1,4})(?:-beta\\.([1-9]\\d?))?$");
+
+  /** In place of the beta number for a stable version: above every beta (1 to 98). */
+  private static final int STABLE = 99;
 
   private ReleaseVersions() {} // Prevent instantiation.
 
-  /** Returns {major, minor, patch} of "vX.Y.Z" or "X.Y.Z", or null for anything else. */
+  /**
+   * Returns {major, minor, patch, beta} of "X.Y.Z" or "X.Y.Z-beta.N", with or without a leading
+   * "v", or null for anything else. The beta number is {@link #STABLE} for a stable version.
+   */
   public static int[] parse(String version) {
     if (version == null) {
       return null;
@@ -43,14 +50,18 @@ public final class ReleaseVersions {
     if (!m.matches()) {
       return null;
     }
+    int beta = m.group(4) == null ? STABLE : Integer.parseInt(m.group(4));
+    if (m.group(4) != null && beta >= STABLE) {
+      return null;
+    }
     return new int[] {
-      Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3))
+      Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3)), beta
     };
   }
 
   /**
    * Returns true when {@code candidate} is a strictly newer release than {@code current}. A tag
-   * or version that is not X.Y.Z is never newer, so a malformed tag cannot cause an update loop.
+   * or version of another form is never newer, so a malformed tag cannot cause an update loop.
    */
   public static boolean isNewer(String candidate, String current) {
     int[] a = parse(candidate);
@@ -58,7 +69,7 @@ public final class ReleaseVersions {
     if (a == null || b == null) {
       return false;
     }
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < a.length; i++) {
       if (a[i] != b[i]) {
         return a[i] > b[i];
       }
@@ -67,7 +78,7 @@ public final class ReleaseVersions {
   }
 
   /**
-   * Returns the index of the highest vX.Y.Z in {@code tags}, or -1. Other tags (test builds) are
+   * Returns the index of the highest version in {@code tags}, or -1. Other tags (test builds) are
    * ignored.
    */
   public static int newest(List<String> tags) {
@@ -80,13 +91,16 @@ public final class ReleaseVersions {
     return best;
   }
 
-  /** The Android versionCode the release workflow gives a vX.Y.Z build, or -1. */
+  /**
+   * The Android versionCode the release workflow gives a build, or -1. Up to 2.6.7's first beta it
+   * was X * 10000 + Y * 100 + Z, always lower than these.
+   */
   public static long versionCodeOf(String version) {
     int[] v = parse(version);
     if (v == null) {
       return -1;
     }
-    return v[0] * 10000L + v[1] * 100L + v[2];
+    return (v[0] * 10000L + v[1] * 100L + v[2]) * 100L + v[3];
   }
 
   /** Per-architecture APK names of releases before v2.3.0 (and their copies since). */
