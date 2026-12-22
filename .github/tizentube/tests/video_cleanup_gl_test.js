@@ -35,20 +35,24 @@ const sources = {
 };
 
 // At 1080p, as video_cleanup_gl.cc sets them from MakeVideoArtifactParams():
-// luma [sigma_space, sigma_range, radius], chroma [sigma_space, sigma_range,
-// sigma_guide, radius], deband [luma threshold, chroma threshold, radius,
-// iterations].
+// luma [outer ring weight, sigma_range, rings], chroma [center weight,
+// sigma_range, sigma_guide], deband [luma threshold, chroma threshold,
+// radius, iterations].
 const LIGHT = {
-  luma: [1.5, 6, 1], chroma: [1.5, 12, 8, 1], deband: [6, 6, 12, 1],
+  luma: [0.5, 6, 1], chroma: [0.25, 12, 8], deband: [6, 6, 12, 1],
 };
 const MEDIUM = {
-  luma: [1.5, 10, 1], chroma: [1.5, 24, 10, 1], deband: [8, 10, 16, 2],
+  luma: [0.5, 10, 1], chroma: [0.25, 24, 10], deband: [8, 10, 16, 2],
 };
 const STRONG = {
-  luma: [1.5, 14, 2], chroma: [1.5, 40, 12, 2], deband: [12, 14, 20, 3],
+  luma: [0.5, 14, 2], chroma: [0.25, 40, 12], deband: [12, 14, 20, 3],
+};
+// Above 1080p, Light: no smoothing, one deband direction.
+const LIGHT_4K = {
+  luma: [0.5, 6, 0], chroma: [0.25, 12, 8], deband: [6, 6, 24, 1],
 };
 const OFF = {
-  luma: [1.5, 0, 1], chroma: [1.5, 0, 0, 1], deband: [8, 10, 2, 0],
+  luma: [0.5, 0, 0], chroma: [0.25, 0, 0], deband: [8, 10, 2, 0],
 };
 
 // In the page: runs the fused filter (or the copy) on an RGBA8 image.
@@ -75,13 +79,14 @@ function runInPage({sources, width, height, pixels, params, copy}) {
     }
     return p;
   }
-  function texture(internal, format, type, data) {
+  function texture(internal, format, type, data, filter) {
     const t = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texImage2D(gl.TEXTURE_2D, 0, internal, width, height, 0, format, type,
                   data);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    // The decoder's texture is sampled with GL_LINEAR, like on the device.
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter || gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter || gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     return t;
@@ -95,7 +100,7 @@ function runInPage({sources, width, height, pixels, params, copy}) {
   }
   const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   const source = texture(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE,
-                         new Uint8Array(pixels));
+                         new Uint8Array(pixels), gl.LINEAR);
   const output = texture(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, null);
   gl.viewport(0, 0, width, height);
   gl.bindVertexArray(gl.createVertexArray());
@@ -188,7 +193,8 @@ async function main() {
   });
 
   for (const [name, params] of [['light', LIGHT], ['medium', MEDIUM],
-                                 ['strong', STRONG]]) {
+                                 ['strong', STRONG],
+                                 ['light above 1080p', LIGHT_4K]]) {
     await test(name + ': a flat gray frame stays exactly as it was',
                async () => {
       const input = image(() => [128, 128, 128]);
@@ -266,6 +272,10 @@ async function main() {
     assert.ok(rowMean(output) < rowMean(input) * 0.75,
               `banding ${rowMean(input)} -> ${rowMean(output)}`);
     assert.ok(error(output) < error(input) * 1.5);
+    // Above 1080p, Light (3 reads per pixel) still debands.
+    const light4k = await run(input, LIGHT_4K, false);
+    assert.ok(rowMean(light4k) < rowMean(input) * 0.9,
+              `light 4K banding ${rowMean(input)} -> ${rowMean(light4k)}`);
   });
 
   await browser.close();

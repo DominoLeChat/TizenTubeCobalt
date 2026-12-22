@@ -55,14 +55,14 @@ inline metal_shim::TTCArtifactParams ToKernel(const VideoArtifactParams& p) {
   k.out_step = p.out_step;
   k.out_unit = p.out_unit;
   k.out_max = p.out_max;
-  k.sigma_space = p.sigma_space;
+  k.outer_weight = p.outer_weight;
   k.sigma_range = p.sigma_range;
   k.deband_threshold = p.deband_threshold;
   k.deband_radius = p.deband_radius;
   k.deband_iterations = p.deband_iterations;
   k.sigma_guide = p.sigma_guide;
   k.radius = p.radius;
-  k.padding2 = 0;
+  k.center_weight = p.center_weight;
   return k;
 }
 
@@ -77,36 +77,14 @@ inline void RunCpuFilter(CpuFrame& in, CpuFrame& out, int level,
       MakeVideoArtifactParams(level, height, false, in_depth, out_depth));
   const TTCArtifactParams chroma = ToKernel(
       MakeVideoArtifactParams(level, height, true, in_depth, out_depth));
-  Plane smooth_y(in.y.width, in.y.height, 1);
-  Plane smooth_uv(in.uv.width, in.uv.height, 2);
-  Plane guide(in.uv.width, in.uv.height, 1);
-  // The work textures are 16-bit floats on the device.
-  smooth_y.half_float = true;
-  smooth_uv.half_float = true;
-  guide.half_float = true;
-  for (int y = 0; y < in.uv.height; y++) {
-    for (int x = 0; x < in.uv.width; x++) {
-      ttc_guide(&in.y, &guide, chroma, uint2(uint(x), uint(y)));
-    }
-  }
   for (int y = 0; y < in.y.height; y++) {
     for (int x = 0; x < in.y.width; x++) {
-      ttc_smooth_luma(&in.y, &smooth_y, luma, uint2(uint(x), uint(y)));
+      ttc_clean_luma(&in.y, &out.y, luma, uint2(uint(x), uint(y)));
     }
   }
   for (int y = 0; y < in.uv.height; y++) {
     for (int x = 0; x < in.uv.width; x++) {
-      ttc_smooth_chroma(&in.uv, &smooth_uv, &guide, chroma, uint2(uint(x), uint(y)));
-    }
-  }
-  for (int y = 0; y < in.y.height; y++) {
-    for (int x = 0; x < in.y.width; x++) {
-      ttc_deband_luma(&smooth_y, &out.y, luma, uint2(uint(x), uint(y)));
-    }
-  }
-  for (int y = 0; y < in.uv.height; y++) {
-    for (int x = 0; x < in.uv.width; x++) {
-      ttc_deband_chroma(&smooth_uv, &out.uv, chroma, uint2(uint(x), uint(y)));
+      ttc_clean_chroma(&in.uv, &out.uv, &in.y, chroma, uint2(uint(x), uint(y)));
     }
   }
 }
