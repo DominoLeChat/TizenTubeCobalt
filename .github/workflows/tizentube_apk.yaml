@@ -8,14 +8,12 @@
 #   artifacts ("apk-universal", plus "apk-android-arm" and "apk-android-arm64")
 #   for testing.
 # - Push to main: if the version in cobalt/build/tizentube_version.gni
-#   (tizentube_version_name) has no tag vX.Y.Z yet, builds the APK and
-#   publishes release vX.Y.Z (the release creates the tag). Merging a version
-#   bump is all a release needs. Other pushes to main build nothing.
-# - Tag push (v*): builds the APK and publishes a GitHub release.
-#   Both publish a pre-release, which only the beta channel gets. Once it is
-#   approved, "TizenTube promote" (tizentube_promote.yaml) makes it the stable
-#   release, with the same files. Release notes that contain the line
-#   "<!-- stable -->" skip the beta (urgent fix).
+#   (tizentube_version_name) has no tag yet, builds the APK and publishes
+#   release v<version> (the release creates the tag). Merging a version bump is
+#   all a release needs. Other pushes to main build nothing.
+#   "X.Y.Z-beta.N" is published as a pre-release, which only the beta channel
+#   gets; "X.Y.Z" is the stable release, for everyone.
+# - Tag push (v*): builds the APK and publishes a GitHub release, same rule.
 # - Manual run (Actions > TizenTube APK > Run workflow): choose the build type
 #   and platforms; set "release_tag" to publish a release (a pre-release
 #   unless "prerelease" is unticked).
@@ -115,11 +113,15 @@ jobs:
                 for file in cobalt/build/tizentube_version.gni cobalt/android/BUILD.gn; do
                   gn=$(gh api "repos/${GITHUB_REPOSITORY}/contents/${file}?ref=${SHA}" \
                          -H "Accept: application/vnd.github.raw" 2>/dev/null || true)
-                  version=$(sed -n 's/^ *tizentube_version_name *= *"\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' <<<"${gn}" | head -n1)
+                  version=$(sed -nE 's/^ *tizentube_version_name *= *"([0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?)".*/\1/p' <<<"${gn}" | head -n1)
                   [[ -n "${version}" ]] && break
                 done
                 if [[ -z "${version}" ]]; then
                   echo "::warning::No tizentube_version_name X.Y.Z in cobalt/build/tizentube_version.gni: nothing to release."
+                elif [[ "${version}" != *-beta.* && "$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v${version}" --jq .prerelease 2>/dev/null || true)" == "true" ]]; then
+                  # Without this, the stable version would silently not come out.
+                  echo "::error::v${version} is taken by a pre-release: delete that release and its tag, then re-run this workflow."
+                  exit 1
                 elif gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v${version}" >/dev/null 2>&1; then
                   echo "Tag v${version} already exists: nothing to release."
                 else
@@ -137,12 +139,13 @@ jobs:
           esac
           # The in-app updater compares the release tag (minus "v") with the
           # app's version name, so a release vX.Y.Z is built as version X.Y.Z.
+          # Version code: see cobalt/build/tizentube_version.gni.
           version_name=""; version_code=""
-          if [[ "${release_tag}" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            version_name="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
-            version_code=$(( BASH_REMATCH[1] * 10000 + BASH_REMATCH[2] * 100 + BASH_REMATCH[3] ))
+          if [[ "${release_tag}" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)(-beta\.([1-9][0-9]?))?$ && "${BASH_REMATCH[5]}" != "99" ]]; then
+            version_name="${release_tag#v}"
+            version_code=$(( (BASH_REMATCH[1] * 10000 + BASH_REMATCH[2] * 100 + BASH_REMATCH[3]) * 100 + ${BASH_REMATCH[5]:-99} ))
           elif [[ -n "${release_tag}" ]]; then
-            echo "::warning::Release tag ${release_tag} is not vX.Y.Z: the in-app updater will keep offering this release."
+            echo "::warning::Release tag ${release_tag} is not vX.Y.Z or vX.Y.Z-beta.N: the in-app updater ignores it."
           fi
           build_arm=false; build_arm64=false
           [[ "${platforms}" == "both" || "${platforms}" == "android-arm" ]] && build_arm=true
@@ -278,8 +281,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.setup.outputs.release_tag }}
           SHA: ${{ needs.setup.outputs.sha }}
-          PRERELEASE: ${{ github.event_name != 'workflow_dispatch' || inputs.prerelease }}
-          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+          PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease }}
         run: |
           set -euo pipefail
           # Release assets:
@@ -316,14 +318,10 @@ jobs:
             flags+=(--generate-notes)
           fi
           # A pre-release is for the beta channel; the stable channel follows
-          # /releases/latest, which never points to a pre-release. A manual
-          # run follows its "prerelease" box, the others publish a pre-release
-          # unless the notes contain the line "<!-- stable -->".
-          has_line() { [[ -f "${notes}" ]] && grep -qx -- "$1" "${notes}"; }
-          if [[ "${MANUAL}" != "true" ]] && has_line '<!-- stable -->'; then
-            PRERELEASE=false
-          fi
-          if has_line '<!-- prerelease -->'; then
+          # /releases/latest, which never points to a pre-release. Betas
+          # (vX.Y.Z-beta.N) always are, as well as notes with the line
+          # "<!-- prerelease -->"; a manual run also has its "prerelease" box.
+          if [[ "${TAG}" == *-beta.* ]] || { [[ -f "${notes}" ]] && grep -qx '<!-- prerelease -->' "${notes}"; }; then
             PRERELEASE=true
           fi
           if [[ "${PRERELEASE}" == "true" ]]; then

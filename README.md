@@ -108,7 +108,10 @@ Everything is built by GitHub Actions, from this repository:
 - **Android**: `.github/workflows/tizentube_apk.yaml` builds the universal APK.
 - **Apple TV**: `.github/workflows/tizentube_tvos.yaml` builds the unsigned IPA on macOS runners, then `.github/workflows/tizentube_altstore.yaml` updates the AltStore sources.
 
-A release is made by raising `tizentube_version_name` in `cobalt/build/tizentube_version.gni` and adding `.github/tizentube/release-notes/vX.Y.Z.md`. Once merged into `main`, the workflows publish `vX.Y.Z` as a pre-release with the APK, then add the IPA: only the beta channel gets it. When it is approved, run `.github/workflows/tizentube_promote.yaml` (Actions > TizenTube promote) with its tag: the same files become the stable release. If a beta has a bug, fix it in the next version instead of promoting it. Release notes that contain the line `<!-- stable -->` skip the beta, for an urgent fix.
+A release is made by raising `tizentube_version_name` in `cobalt/build/tizentube_version.gni` (and the version code below it) and adding `.github/tizentube/release-notes/v<version>.md`. Once merged into `main`, the workflows publish the release with the APK, then add the IPA. The version decides who gets it:
+
+- `X.Y.Z-beta.N` is a pre-release, for the beta channel only.
+- `X.Y.Z` is the stable release, for everyone. Raise the version to it once a beta is approved; beta users are updated to it too.
 
 ## 🌐 Community and support
 
