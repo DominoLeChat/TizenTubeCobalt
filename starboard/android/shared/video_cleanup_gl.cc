@@ -235,6 +235,28 @@ void VideoCleanupGl::SetFrameSize(int width, int height) {
   }
 }
 
+void VideoCleanupGl::NoteInputTimestamp(int64_t timestamp_us) {
+  // Samples are in decoding order: the smallest positive gap over a window
+  // is the frame interval, even with reordered frames. Seeks and gaps of
+  // 200 ms or more are ignored.
+  constexpr int kWindow = 64;
+  if (last_input_us_ >= 0) {
+    const int64_t gap = timestamp_us - last_input_us_;
+    if (gap > 0 && gap < 200000 &&
+        (window_min_us_ == 0 || gap < window_min_us_)) {
+      window_min_us_ = gap;
+    }
+  }
+  last_input_us_ = timestamp_us;
+  if (++window_count_ >= kWindow) {
+    if (window_min_us_ > 0) {
+      frame_interval_us_.store(window_min_us_);
+    }
+    window_count_ = 0;
+    window_min_us_ = 0;
+  }
+}
+
 void VideoCleanupGl::OnFrameAvailable() {
   {
     std::lock_guard lock(mutex_);
@@ -582,6 +604,7 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
   // The frames since the last measured one, for the frame rate.
   const int counted = frames_since_timed_;
   frames_since_timed_ = 0;
+  speed_.SetKnownFrameIntervalMs(frame_interval_us_.load() / 1000.0);
   std::string change =
       speed_.OnFrame(elapsed_ms, 0, timestamp_ns / 1000, counted);
   if (!change.empty()) {
