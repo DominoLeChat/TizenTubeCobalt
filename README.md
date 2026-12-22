@@ -19,9 +19,9 @@ It is built on [Cobalt](https://cobalt.dev), the lightweight HTML5 runtime that 
 - ❗ **SponsorBlock**: sponsored segments, intros and reminders are skipped for you.
 - 🔺 **DeArrow**: clickbait titles and thumbnails are replaced by community ones.
 - ⏭️ **Speed control**, from the player.
-- 🔊 **Sound enhancement**: 10-band equalizer with presets, bass modes, dynamics, crossfeed and an AI upscaler that restores the treble lost to compression.
+- 🔊 **Sound enhancement**, from the player's settings: 10-band equalizer with presets, bass modes, dynamics, crossfeed and an AI upscaler that restores the treble lost to compression.
 - 🔍 **Video upscale**, always on: Apple's AI super-resolution on Apple TV. On Android TV, use the device's own (SHIELD TV: "AI upscaling" in the system settings).
-- 🧽 **Picture cleanup** (Apple TV and Android TV): smooths compression blocks, banding and shimmering on low-bitrate videos.
+- 🧽 **Picture cleanup** (Apple TV and Android TV), from the player's settings: smooths compression blocks, banding and shimmering on low-bitrate videos.
 - 🏷️ **4K / 8K / HDR badges** on thumbnails, next to the views and date.
 - 🏠 **Home screen**: recommendations on Android TV (age-restricted videos filtered out), TizenTube image in the Apple TV Top Shelf.
 - ⏯️ **Now Playing**: title, channel and picture shown by the system, Control Center and Home Assistant, with remote control.
@@ -56,7 +56,7 @@ It is built on [Cobalt](https://cobalt.dev), the lightweight HTML5 runtime that 
 
 ### Stable or beta
 
-The app follows the **stable** channel unless you choose otherwise. To get new versions early, with possible bugs, open YouTube's settings, then **Updates**, and pick the **beta** channel. The same menu shows the installed version and checks for updates.
+The app follows the **stable** channel unless you choose otherwise. To get new versions early, with possible bugs, open YouTube's settings, then **TizenTube Settings** › **TizenTube Cobalt Updater**, and pick the **beta** channel. The same menu shows the installed version and checks for updates.
 
 - On Android TV, that is all there is to do.
 - On Apple TV, this only changes which versions the app tells you about. ATVLoadly installs them: give it the beta source too, `https://raw.githubusercontent.com/DominoLeChat/TizenTubeCobalt/altstore/altstore-beta.json`.

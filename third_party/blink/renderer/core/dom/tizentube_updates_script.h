@@ -26,10 +26,10 @@ namespace blink {
 //    vX.Y.Z-beta.N and come before the stable vX.Y.Z, which beta users get
 //    too.
 //
-// The menu opens from the settings page (tizentube_audio_settings_script.h
-// adds the entry). The channel is also added to the TizenTube userscript's own
-// "Updater" menu, and its "Check for updates" runs the check of this script,
-// which always asks GitHub and says what it found.
+// All of it is reached from the TizenTube userscript's own "Updater" menu,
+// which shows the installed version: the channel is added there, and its "Check
+// for updates" runs the check of this script, which always asks GitHub and says
+// what it found. The "Updates" menu opens when there is a new version.
 //
 // Android TV: TizenTubeUpdater.java downloads and installs updates by itself.
 // This script tells it the channel, and drives it with the
@@ -472,26 +472,6 @@ inline constexpr char kTizenTubeUpdatesScript[] = R"JS((function() {
     }}};
   }
 
-  // Entry of the settings page.
-  function settingItem() {
-    var title = L('Updates', 'Mises à jour');
-    var latest = available();
-    return {
-      settingActionRenderer: {
-        title: {runs: [{text: title}]},
-        summary: {runs: [{text: 'Version ' + versionLabel(installedVersion()) +
-            L(' · Channel: ', ' · Canal : ') + channelName() +
-            (latest ? ' · ' + availableTitle(latest) : '')}]},
-        actionLabel: {runs: [{text: title}]},
-        serviceEndpoint: menuCommand(false),
-        itemId: 'tizentube_updates_open_action',
-        trackingParams: 'null',
-        thumbnail: {thumbnails: [
-          {url: 'https://www.gstatic.com/ytlr/img/parent_code.png'}]}
-      }
-    };
-  }
-
   // A check the user asked for: always asks GitHub, always answers.
   function userCheck(fromOwnMenu) {
     return check(true).then(function(ok) {
@@ -674,7 +654,6 @@ inline constexpr char kTizenTubeUpdatesScript[] = R"JS((function() {
   setTimeout(scheduledCheck, FIRST_CHECK_MS);
 
   window.__ttcUpdates = {
-    settingItem: settingItem,
     handleCommand: handleCommand,
     refreshMenu: refreshMenu,
     checkNow: function() { return check(true); },

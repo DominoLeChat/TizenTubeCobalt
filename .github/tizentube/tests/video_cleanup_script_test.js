@@ -1,7 +1,8 @@
 // Tests for the "Picture cleanup" part of the settings script
 // (third_party/blink/renderer/core/dom/tizentube_audio_settings_script.h):
-// the level sent to h5vcc.tizentube.SetVideoCleanup, the settings entry and
-// the player shortcut, on Apple TV and Android TV (not on builds before 2.6
+// the level sent to h5vcc.tizentube.SetVideoCleanup, its menu in the player's
+// settings panel (it has no entry in the settings page, where only the home
+// screen recommendations of Android TV are added), on Apple TV and Android TV (not on builds before 2.6
 // on Android TV, which can't clean the picture); labels in English, or in French when
 // YouTube's interface is in French.
 //
@@ -108,7 +109,23 @@ function title(item) {
   assert.strictEqual(config.ttcVideoCleanup, 0);
 }
 
-// Settings page and player popup: the entry, with its 4 levels, in English
+// Settings page: only the home screen recommendations, where the launcher
+// script runs (Android TV).
+{
+  for (const platform of ['tvos', 'android']) {
+    const page = run(null, platform);
+    assert.strictEqual(settingsPage(page).length, 1, 'nothing added');
+  }
+  const page = run(null, 'android');
+  page.context.window.__ttcLauncher = {};
+  const items = settingsPage(page);
+  assert.strictEqual(items.length, 2);
+  assert.deepStrictEqual(Array.from(
+      items[0].settingCategoryCollectionRenderer.items, title),
+      ['Home screen recommendations']);
+}
+
+// Player popup: the entry, with its 4 levels, in English
 // by default and in French when YouTube is in French.
 for (const [hl, cleanupTitle, audioTitle, light] of [
     [undefined, 'Picture cleanup', 'Sound enhancement', 'Light'],
@@ -117,11 +134,13 @@ for (const [hl, cleanupTitle, audioTitle, light] of [
   const page = run({ ttcAudioDefaultsVersion: 4, ttcVideoCleanup: 1,
                      ttcVideoCleanupOffReset: true },
                    hl === 'fr' ? 'android' : 'tvos', hl);
-  const category = settingsPage(page)[0].settingCategoryCollectionRenderer;
-  const entry = category.items.find((i) => title(i) === cleanupTitle);
-  assert.ok(entry, 'settings entry ' + hl);
-  assert.ok(new RegExp(light).test(entry.settingActionRenderer.summary.runs[0].text));
-  const menu = entry.settingActionRenderer.serviceEndpoint.customAction;
+  const items = playerPopup(page);
+  const audio = items.findIndex((i) => title(i) === audioTitle);
+  const video = items.findIndex((i) => title(i) === cleanupTitle);
+  assert.ok(audio >= 0 && video === audio + 1, 'shortcut after the audio one');
+  const entry = items[video].compactLinkRenderer;
+  assert.strictEqual(entry.subtitle.simpleText, light);
+  const menu = entry.serviceEndpoint.commandExecutorCommand.commands[0].customAction;
   assert.strictEqual(menu.action, 'OPTIONS_SHOW');
   assert.strictEqual(menu.parameters.selectedIndex, 1);
   assert.strictEqual(menu.parameters.menuHeader, cleanupTitle);
@@ -129,10 +148,6 @@ for (const [hl, cleanupTitle, audioTitle, light] of [
   assert.strictEqual(JSON.stringify(menu.parameters.options.map((o) => o.value)), "[0,1,2,3]");
   assert.ok(menu.parameters.options.every((o) => o.key === 'ttcVideoCleanup'));
 
-  const items = playerPopup(page);
-  const audio = items.findIndex((i) => title(i) === audioTitle);
-  const video = items.findIndex((i) => title(i) === cleanupTitle);
-  assert.ok(audio >= 0 && video === audio + 1, 'shortcut after the audio one');
   // Shown again: refreshed, not duplicated.
   const again = playerPopup(page);
   assert.strictEqual(again.filter((i) => title(i) === cleanupTitle).length, 1);
@@ -144,12 +159,10 @@ for (const [hl, cleanupTitle, audioTitle, light] of [
   assert.deepStrictEqual(page.cleanup, [0]);
 }
 
-// Android TV before 2.6: nothing sent, no entry, no shortcut.
+// Android TV before 2.6: nothing sent, no menu.
 {
   const page = run(null, 'android-old');
   assert.deepStrictEqual(page.cleanup, []);
-  const category = settingsPage(page)[0].settingCategoryCollectionRenderer;
-  assert.ok(!category.items.some((i) => title(i) === 'Picture cleanup'));
   assert.ok(!playerPopup(page).some((i) => title(i) === 'Picture cleanup'));
 }
 
