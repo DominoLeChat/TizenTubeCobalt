@@ -492,6 +492,34 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
     }
   }
 
+  {
+    const double now_ms = NowMs();
+    if (rate_window_start_ms_ == 0) {
+      rate_window_start_ms_ = now_ms;
+    }
+    received_in_window_ += std::max(1, frames);
+    drawn_in_window_++;
+    const double window_ms = now_ms - rate_window_start_ms_;
+    if (window_ms >= 2000) {
+      // Drawn, given by MediaCodec (a frame replaced while waiting is not
+      // seen), and the video's own rate from the decoder's input.
+      const int64_t interval_us = frame_interval_us_.load();
+      char text[96];
+      snprintf(text, sizeof(text), ", drawn %.0f of %.0f frames/s",
+               drawn_in_window_ * 1000.0 / window_ms,
+               received_in_window_ * 1000.0 / window_ms);
+      rates_ = text;
+      if (interval_us > 0) {
+        snprintf(text, sizeof(text), " (video %.0f fps)",
+                 1000000.0 / interval_us);
+        rates_ += text;
+      }
+      rate_window_start_ms_ = now_ms;
+      received_in_window_ = 0;
+      drawn_in_window_ = 0;
+    }
+  }
+
   const std::array<float, 16> transform =
       VideoSurfaceTextureBridge::GetTransformMatrix(env, surface_texture_);
   const int64_t timestamp_ns =
@@ -611,7 +639,8 @@ void VideoCleanupGl::DrawFrame(JNIEnv* env, int frames) {
     SB_LOG(INFO) << "TizenTube cleanup: " << change;
     Report(change);
   } else if (speed_.ShouldRefreshStatus()) {
-    Report(speed_.Status(Size(width, height) + " in 8 bits, OpenGL"));
+    Report(speed_.Status(Size(width, height) + " in 8 bits, OpenGL" +
+                         rates_));
   }
 }
 

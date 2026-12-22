@@ -124,6 +124,12 @@ class VideoCleanupGl final : public VideoSurfaceTextureBridge::Host {
   // Frames drawn, and frames given since the last measured one.
   int64_t draws_ = 0;
   int frames_since_timed_ = 0;
+  // Frames MediaCodec gave and frames drawn, per second, for the overlay:
+  // only the latest of several waiting frames is drawn.
+  double rate_window_start_ms_ = 0;
+  int received_in_window_ = 0;
+  int drawn_in_window_ = 0;
+  std::string rates_;
 
   std::thread thread_;
 };
