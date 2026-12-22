@@ -101,6 +101,11 @@ if (( rc == 0 )); then
   app="$(find "${OUT}" -maxdepth 1 -name '*.app' -type d | head -1)"
   [[ -n "${app}" ]] || { echo "::error::No .app in ${OUT}"; ls "${OUT}"; exit 1; }
   echo "Built ${app}"
+  # No Top Shelf extension any more (tvOS shows the app's static Top Shelf
+  # image). The build directory is cached between runs and still held the
+  # one built by older versions, which kept shipping and left the Top Shelf
+  # empty: drop it.
+  rm -rf "${app}/PlugIns"
   (cd "$(dirname "${app}")" && ditto -c -k --keepParent "$(basename "${app}")" \
     "${DIST}/TizenTube-tvOS-unsigned.zip")
   # Unsigned .ipa for sideloading tools (ATVLoadly, Sideloadly...), which
