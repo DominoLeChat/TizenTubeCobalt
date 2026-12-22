@@ -154,8 +154,11 @@ if (is_ios && target_platform == "tvos") {
     info_plist = cobalt_info_plist
 
     # Version shown by tvOS and sideloading tools (ATVLoadly, Sideloadly):
-    # the TizenTube version, as in the release tag.
-    extra_substitutions = [ "TIZENTUBE_VERSION_NAME=$tizentube_version_name" ]
+    # the TizenTube version, as in the release tag, and its version code.
+    extra_substitutions = [
+      "TIZENTUBE_VERSION_NAME=$tizentube_version_name",
+      "TIZENTUBE_VERSION_CODE=$tizentube_version_code",
+    ]
   }
 
   # Bundles the browser engine and starboard dependencies into a unified, non-thin

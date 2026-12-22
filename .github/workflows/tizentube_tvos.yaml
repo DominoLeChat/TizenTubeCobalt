@@ -330,7 +330,7 @@ jobs:
           for file in cobalt/build/tizentube_version.gni cobalt/android/BUILD.gn; do
             gn=$(gh api "repos/${GITHUB_REPOSITORY}/contents/${file}?ref=${SHA}" \
                    -H "Accept: application/vnd.github.raw" 2>/dev/null || true)
-            version=$(sed -n 's/^ *tizentube_version_name *= *"\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' <<<"${gn}" | head -n1)
+            version=$(sed -nE 's/^ *tizentube_version_name *= *"([0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?)".*/\1/p' <<<"${gn}" | head -n1)
             [[ -n "${version}" ]] && break
           done
           if [[ -z "${version}" ]]; then

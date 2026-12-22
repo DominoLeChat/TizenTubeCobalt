@@ -9,8 +9,7 @@
 # - beta channel, pre-releases included:
 #   https://raw.githubusercontent.com/DominoLeChat/TizenTubeCobalt/altstore/altstore-beta.json
 #
-# The tvOS workflow calls this one once it has added the IPA to a release, and
-# tizentube_promote.yaml once it has made a beta the stable release.
+# The tvOS workflow calls this one once it has added the IPA to a release.
 # Run it by hand (Actions > TizenTube AltStore source > Run workflow) to
 # rebuild the source, for example after editing or deleting a release.
 name: TizenTube AltStore source

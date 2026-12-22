@@ -19,7 +19,7 @@
   <key>CFBundleShortVersionString</key>
   <string>${TIZENTUBE_VERSION_NAME}</string>
   <key>CFBundleVersion</key>
-  <string>${TIZENTUBE_VERSION_NAME}</string>
+  <string>${TIZENTUBE_VERSION_CODE}</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsArbitraryLoads</key>

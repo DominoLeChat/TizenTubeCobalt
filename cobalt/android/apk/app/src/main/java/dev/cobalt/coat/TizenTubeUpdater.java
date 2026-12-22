@@ -87,7 +87,7 @@ public final class TizenTubeUpdater {
   /** Whether an update is downloaded; the caller then offers it itself. */
   public static final String COMMAND_READY = COMMAND_PREFIX + "ready";
 
-  /** Followed by X.Y.Z: whether that version is downloaded. */
+  /** Followed by a version: whether that version is downloaded. */
   public static final String COMMAND_HAS = COMMAND_PREFIX + "has:";
 
   /** Whether an update is being downloaded, or about to be. */
@@ -313,7 +313,8 @@ public final class TizenTubeUpdater {
   }
 
   private static boolean isSameRelease(String url, String version) {
-    return url.contains("/v" + version + "/") || url.contains("-v" + version + "-");
+    // Not the file name: "-v2.6.7-" is also the start of "-v2.6.7-beta.2-".
+    return url.contains("/v" + version + "/");
   }
 
   private synchronized Ready getReady() {
@@ -559,10 +560,10 @@ public final class TizenTubeUpdater {
 
   @Nullable
   private static String versionFromFileName(String name) {
-    // TizenTubeCobalt-vX.Y.Z-universal.apk (or -arm.apk / -arm64.apk)
+    // TizenTubeCobalt-vX.Y.Z-universal.apk (or -arm.apk / -arm64.apk); X.Y.Z-beta.N for a beta.
     int start = name.indexOf("-v");
-    int end = name.indexOf('-', start + 2);
-    if (start < 0 || end < 0) {
+    int end = name.lastIndexOf('-');
+    if (start < 0 || end <= start) {
       return null;
     }
     String version = name.substring(start + 2, end);
@@ -658,8 +659,8 @@ public final class TizenTubeUpdater {
     mLastPromptMs = now;
     boolean fr = Locale.getDefault().getLanguage().equals("fr");
     String version = ready.version;
-    if (version.equals(prefs().getString(PREF_DOWNLOADED_BETA, ""))) {
-      version += fr ? " (bêta)" : " (beta)";
+    if (version.contains("-beta.")) {
+      version = version.replace("-beta.", fr ? " bêta " : " beta ");
     }
     String title = fr ? "Mise à jour prête" : "Update ready";
     String message =

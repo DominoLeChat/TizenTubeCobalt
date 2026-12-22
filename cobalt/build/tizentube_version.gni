@@ -17,15 +17,20 @@
 # h5vcc.tizentube.GetVersion() for its update notice).
 #
 # A release is made by changing tizentube_version_name here: on the next push
-# to main, .github/workflows/tizentube_apk.yaml publishes release vX.Y.Z if
-# that tag does not exist yet (the workflows read the line below with sed, so
-# keep it on one line). It is a pre-release, for the beta channel, until
-# tizentube_promote.yaml makes it the stable release. The in-app updaters
-# compare the latest release tag of their channel (without the leading "v")
-# with tizentube_version_name, and release builds set both values from the tag.
-# tizentube_version_code must grow with every release for Android to accept the
-# update: X * 10000 + Y * 100 + Z.
+# to main, .github/workflows/tizentube_apk.yaml publishes release v<name> if
+# that tag does not exist yet (the workflows read the lines below with sed, so
+# keep each on one line).
+# - "X.Y.Z-beta.N" (N from 1 to 98) is published as a pre-release, for the beta
+#   channel of the in-app updaters;
+# - "X.Y.Z" is published as the stable release, for everyone: only once a beta
+#   of it is approved.
+#
+# The updaters compare the latest release tag of their channel (without the
+# leading "v") with tizentube_version_name, and release builds set both values
+# from the tag. tizentube_version_code must grow with every release for Android
+# to accept the update: (X * 10000 + Y * 100 + Z) * 100 + N, with N = 99 for a
+# stable version. It is also the build number (CFBundleVersion) on Apple TV.
 declare_args() {
-  tizentube_version_name = "2.6.7"
-  tizentube_version_code = "20607"
+  tizentube_version_name = "2.6.7-beta.1"
+  tizentube_version_code = "2060701"
 }
