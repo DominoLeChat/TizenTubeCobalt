@@ -63,6 +63,17 @@ class VideoCleanupSpeed {
     Restart();
   }
 
+  // The video's frame interval, from its timestamps before any frame could
+  // be lost (0 = unknown). Preferred to the interval measured between the
+  // frames that reach the filter: when the filter is slow, frames are lost
+  // before it sees them (Android replaces a frame waiting in the
+  // SurfaceTexture without notice), the measured interval grows to the
+  // filter's own pace, and a 60 fps video looks like 30 fps that is kept up
+  // with.
+  void SetKnownFrameIntervalMs(double interval_ms) {
+    known_interval_ms_ = interval_ms > 0 && interval_ms < 200 ? interval_ms : 0;
+  }
+
   int level() const { return level_; }
   // The level used now: lower than level() once lowered.
   int active_level() const { return active_level_; }
@@ -102,6 +113,9 @@ class VideoCleanupSpeed {
       }
     }
     last_timestamp_us_ = timestamp_us;
+    if (known_interval_ms_ > 0) {
+      frame_interval_ms_ = known_interval_ms_;
+    }
     if (too_slow_ || frames_ < kFramesBeforeSpeedCheck ||
         frame_interval_ms_ <= 0 ||
         average_ms_ <= frame_interval_ms_ * kMaxShareOfFrameTime) {
@@ -168,6 +182,7 @@ class VideoCleanupSpeed {
   double average_ms_ = 0;
   double gpu_ms_ = 0;
   double frame_interval_ms_ = 0;
+  double known_interval_ms_ = 0;
   int64_t last_timestamp_us_ = -1;
 };
 

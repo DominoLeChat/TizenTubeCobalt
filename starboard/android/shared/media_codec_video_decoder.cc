@@ -525,6 +525,13 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
                     input_buffers.front()->timestamp(), "size",
                     input_buffers.size());
 
+  if (video_cleanup_) {
+    // The video's frame rate for the picture cleanup's speed check.
+    for (const auto& input_buffer : input_buffers) {
+      video_cleanup_->NoteInputTimestamp(input_buffer->timestamp());
+    }
+  }
+
   if (max_video_size_.has_value()) {
     for (const auto& input_buffer : input_buffers) {
       if (input_buffer->video_sample_info().is_key_frame) {

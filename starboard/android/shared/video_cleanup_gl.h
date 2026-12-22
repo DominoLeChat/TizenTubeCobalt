@@ -29,6 +29,7 @@
 #include <jni.h>
 
 #include <atomic>
+#include <cstdint>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -68,6 +69,10 @@ class VideoCleanupGl final : public VideoSurfaceTextureBridge::Host {
   // The decoded frames' size changed (MediaCodec output format).
   void SetFrameSize(int width, int height);
 
+  // The timestamp of each sample given to MediaCodec (decoder thread): the
+  // video's real frame rate, whatever reaches the filter.
+  void NoteInputTimestamp(int64_t timestamp_us);
+
   // VideoSurfaceTextureBridge::Host: a decoded frame is ready (any thread).
   void OnFrameAvailable() override;
 
@@ -93,6 +98,12 @@ class VideoCleanupGl final : public VideoSurfaceTextureBridge::Host {
 
   std::atomic<int> width_;
   std::atomic<int> height_;
+  // Smallest gap between consecutive input timestamps over the last window
+  // (0 = not known yet). Written on the decoder thread.
+  std::atomic<int64_t> frame_interval_us_{0};
+  int64_t last_input_us_ = -1;
+  int64_t window_min_us_ = 0;
+  int window_count_ = 0;
 
   std::mutex mutex_;
   std::condition_variable condition_;
@@ -113,6 +124,12 @@ class VideoCleanupGl final : public VideoSurfaceTextureBridge::Host {
   // Frames drawn, and frames given since the last measured one.
   int64_t draws_ = 0;
   int frames_since_timed_ = 0;
+  // Frames MediaCodec gave and frames drawn, per second, for the overlay:
+  // only the latest of several waiting frames is drawn.
+  double rate_window_start_ms_ = 0;
+  int received_in_window_ = 0;
+  int drawn_in_window_ = 0;
+  std::string rates_;
 
   std::thread thread_;
 };

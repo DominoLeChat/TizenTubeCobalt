@@ -127,5 +127,31 @@ TEST(VideoCleanupSpeedTest, SkippedFramesDoNotHideTheRealFrameRate) {
                     "between frames)");
 }
 
+TEST(VideoCleanupSpeedTest, LostFramesDoNotHideTheRealFrameRate) {
+  // 1440p60 on a SHIELD: frames lost before the filter saw them (replaced
+  // in the SurfaceTexture), so the frames it draws are 33.3 ms apart and
+  // each looks like the only one. The decoder's input timestamps say 60 fps.
+  VideoCleanupSpeed speed;
+  speed.Start(2);
+  int64_t time = 0;
+  std::string change;
+  for (int i = 0; i < 80 && change.empty(); ++i) {
+    speed.SetKnownFrameIntervalMs(16.683);
+    change = speed.OnFrame(17.1, 0, time, 1);
+    time += 33'367;
+  }
+  EXPECT_EQ(change, "lowered to light, too slow (17.1 ms/frame, for 16.7 ms "
+                    "between frames)");
+}
+
+TEST(VideoCleanupSpeedTest, UnknownFrameIntervalFallsBackToTheMeasuredOne) {
+  VideoCleanupSpeed speed;
+  speed.Start(2);
+  speed.SetKnownFrameIntervalMs(0);
+  int64_t time = 0;
+  EXPECT_EQ(Feed(&speed, 100, 25.0, &time), "");
+  EXPECT_EQ(speed.active_level(), 2);
+}
+
 }  // namespace
 }  // namespace starboard

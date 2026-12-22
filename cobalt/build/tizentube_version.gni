@@ -31,6 +31,6 @@
 # to accept the update: (X * 10000 + Y * 100 + Z) * 100 + N, with N = 99 for a
 # stable version. It is also the build number (CFBundleVersion) on Apple TV.
 declare_args() {
-  tizentube_version_name = "2.6.7-beta.2"
-  tizentube_version_code = "2060702"
+  tizentube_version_name = "2.6.7-beta.3"
+  tizentube_version_code = "2060703"
 }
