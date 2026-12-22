@@ -86,7 +86,7 @@ env:
 jobs:
   stage1:
     name: tvOS (stage 1)
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 358
     outputs:
       done: ${{ steps.stage.outputs.done }}
@@ -113,7 +113,7 @@ jobs:
     name: tvOS (stage 2)
     needs: stage1
     if: needs.stage1.outputs.done == 'false'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 358
     outputs:
       done: ${{ steps.stage.outputs.done }}
@@ -140,7 +140,7 @@ jobs:
     name: tvOS (stage 3)
     needs: stage2
     if: needs.stage2.outputs.done == 'false'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 358
     outputs:
       done: ${{ steps.stage.outputs.done }}
@@ -167,7 +167,7 @@ jobs:
     name: tvOS (stage 4)
     needs: stage3
     if: needs.stage3.outputs.done == 'false'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 358
     outputs:
       done: ${{ steps.stage.outputs.done }}
@@ -194,7 +194,7 @@ jobs:
     name: tvOS (stage 5)
     needs: stage4
     if: needs.stage4.outputs.done == 'false'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 358
     outputs:
       done: ${{ steps.stage.outputs.done }}
@@ -221,7 +221,7 @@ jobs:
     name: tvOS (stage 6)
     needs: stage5
     if: needs.stage5.outputs.done == 'false'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 358
     outputs:
       done: ${{ steps.stage.outputs.done }}
@@ -248,7 +248,7 @@ jobs:
     name: tvOS (stage 7)
     needs: stage6
     if: needs.stage6.outputs.done == 'false'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 358
     outputs:
       done: ${{ steps.stage.outputs.done }}
@@ -275,7 +275,7 @@ jobs:
     name: tvOS (stage 8)
     needs: stage7
     if: needs.stage7.outputs.done == 'false'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 358
     outputs:
       done: ${{ steps.stage.outputs.done }}
