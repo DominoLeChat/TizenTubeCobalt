@@ -1,0 +1,173 @@
+{
+  "name": "TizenTube Cobalt (beta)",
+  "identifier": "io.github.dominolechat.tizentube.source.beta",
+  "subtitle": "TizenTube Cobalt for Apple TV, beta releases.",
+  "description": "Beta and stable releases of TizenTube Cobalt for Apple TV, built by GitHub Actions from https://github.com/DominoLeChat/TizenTubeCobalt.",
+  "iconURL": "https://raw.githubusercontent.com/DominoLeChat/TizenTubeCobalt/main/cobalt/shell/android/java/res/mipmap-xxxhdpi/ic_app.png",
+  "headerURL": "https://raw.githubusercontent.com/DominoLeChat/TizenTubeCobalt/main/.github/assets/TizenTube%20Cobalt%20Banner.png",
+  "website": "https://github.com/DominoLeChat/TizenTubeCobalt",
+  "tintColor": "5E2D53",
+  "featuredApps": [
+    "io.github.dominolechat.tizentube"
+  ],
+  "apps": [
+    {
+      "name": "TizenTube Cobalt",
+      "bundleIdentifier": "io.github.dominolechat.tizentube",
+      "developerName": "DominoLeChat",
+      "subtitle": "No ads, SponsorBlock and DeArrow on your Apple TV.",
+      "localizedDescription": "TizenTube Cobalt is a TV app based on Cobalt that improves your favourite streaming website: no ads, SponsorBlock, DeArrow, speed control, sound enhancement, video upscale, 4K/8K/HDR badges and a debug overlay. Hardware VP9 up to 4K60 HDR10 on Apple TV 4K.\n\nNeeds an Apple TV 4K on tvOS 26.2 or later for hardware VP9.",
+      "iconURL": "https://raw.githubusercontent.com/DominoLeChat/TizenTubeCobalt/main/cobalt/shell/android/java/res/mipmap-xxxhdpi/ic_app.png",
+      "tintColor": "5E2D53",
+      "category": "entertainment",
+      "screenshots": [],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSMicrophoneUsageDescription": "TizenTube uses the microphone for voice search.",
+          "NSUserTrackingUsageDescription": "This identifier will be used to deliver personalized ads to you."
+        }
+      },
+      "versions": [
+        {
+          "version": "2.6.7-beta.4",
+          "buildVersion": "2060704",
+          "date": "2026-12-23T03:42:52Z",
+          "localizedDescription": "TizenTube Cobalt 2.6.7 beta 4 brings back the home screen image on Apple TV.\n\n## 🛠️ Fixes\n\n- Apple TV: the Top Shelf shows the TizenTube image again. The Top Shelf extension was removed in 2.4.0, but an old copy stayed in the build cache and was still packed into the app, leaving the Top Shelf empty. The build now removes it.\n\nEverything from 2.6.7 beta 3 is included.",
+          "downloadURL": "https://github.com/DominoLeChat/TizenTubeCobalt/releases/download/v2.6.7-beta.4/TizenTube-Cobalt-tvOS.ipa",
+          "size": 56382001,
+          "minOSVersion": "18.4"
+        },
+        {
+          "version": "2.6.7-beta.3",
+          "buildVersion": "2.6.7-beta.3",
+          "date": "2026-12-22T22:04:39Z",
+          "localizedDescription": "TizenTube Cobalt 2.6.7 beta 3 keeps picture cleanup smooth at high frame rates on Android TV / Google TV and tidies up the settings on Android TV and Apple TV.\n\n## 🛠️ Fixes\n\n- Android TV: picture cleanup now checks its speed against the video's real frame rate. When the filter was too slow, frames waiting for it were replaced by the next one without being counted as dropped, so a 60 fps video looked like 30 fps that the filter kept up with, and it never switched to a lighter level. It now reads the frame rate from the video itself and lowers the level when needed (never off).\n- Android TV: the debug overlay's \"Cleanup\" line shows frames drawn and received per second, and the video's own frame rate, to tell lost frames from a passing measurement.\n\n## 🧹 Settings\n\n- \"Sound enhancement\", \"Picture cleanup\" and \"Updates\" no longer have their own entries in the YouTube settings page: they duplicated other menus.\n  - Sound and picture settings are in the player's settings panel.\n  - The installed version, the update check and the stable/beta channel are in TizenTube Settings › TizenTube Cobalt Updater.\n- No setting is lost: saved choices are kept. \"Home screen recommendations\" stays in the settings page on Android TV.",
+          "downloadURL": "https://github.com/DominoLeChat/TizenTubeCobalt/releases/download/v2.6.7-beta.3/TizenTube-Cobalt-tvOS.ipa",
+          "size": 56405570
+        },
+        {
+          "version": "2.6.7-beta.2",
+          "buildVersion": "2.6.7-beta.2",
+          "date": "2026-12-22T08:11:35Z",
+          "localizedDescription": "TizenTube Cobalt 2.6.7 beta 2 makes picture cleanup much lighter on Android TV / Google TV and Apple TV.\n\n## ✨ Picture cleanup, rebuilt for speed\n\nPicture cleanup (off by default, in the settings and the player menu) used too much of the GPU: video stuttered from 1440p up on every device, and from 1080p30 on weaker Android TV projectors. It now does the same job in far fewer steps:\n\n- One pass per frame, straight from the decoded frame to the screen, with no intermediate picture written and read back.\n- Hardware filtering does the averaging: the 3×3 neighbourhood of each pixel is read as 4 bilinear samples, each the mean of 4 pixels, instead of 9 separate reads.\n- No exponentials: the edge-preserving weights use a simple polynomial.\n- Fewer reads above 1080p, where there are 2 to 4 times more pixels: Light only removes banding there.\n\nTexture reads per pixel (Light / Medium / Strong):\n\n| | 2.6.6 | 2.6.7 beta 2 |\n| --- | --- | --- |\n| up to 1080p | 17 / 21 / 41 | 7 / 9 / 15 |\n| above 1080p | 17 / 21 / 41 | 3 / 7 / 9 |\n\nOn Apple TV, the two passes (luma and chroma) replace five, and three work textures are gone.",
+          "downloadURL": "https://github.com/DominoLeChat/TizenTubeCobalt/releases/download/v2.6.7-beta.2/TizenTube-Cobalt-tvOS.ipa",
+          "size": 56403353
+        },
+        {
+          "version": "2.6.7-beta.1",
+          "buildVersion": "2.6.7-beta.1",
+          "date": "2026-12-22T05:03:02Z",
+          "localizedDescription": "TizenTube Cobalt 2.6.7 beta 1 reworks updates on Android TV / Google TV and Apple TV.\n\n## ✨ New\n\n- Stable and beta channels. A new \"Updates\" entry in YouTube's settings lets you choose. Stable is the default: only tested versions. Beta gets new versions early, with possible bugs. Going back to stable keeps the installed version until a newer stable one is out.\n- \"Updates\" menu: it shows the installed version, checks for updates and, on Android TV, installs them.\n- AltStore source for the beta channel on Apple TV, for ATVLoadly: `https://raw.githubusercontent.com/DominoLeChat/TizenTubeCobalt/altstore/altstore-beta.json`\n\n## 🛠️ Fixes\n\n- Android TV: the menu said that there was no update while a new version was downloading in the background. \"Check for updates\" now always asks GitHub, and says when it can't be reached.\n- Apple TV: the version was missing from the settings. For the same reason, the notice of a new version never showed.",
+          "downloadURL": "https://github.com/DominoLeChat/TizenTubeCobalt/releases/download/v2.6.7-beta.1/TizenTube-Cobalt-tvOS.ipa",
+          "size": 56401407
+        },
+        {
+          "version": "2.6.6",
+          "buildVersion": "2.6.6",
+          "date": "2026-12-20T19:12:06Z",
+          "localizedDescription": "TizenTube Cobalt 2.6.6 is a stable release for Android TV / Google TV and Apple TV.\n\n## 🛠️ Changes and fixes\n\n- Picture cleanup is much lighter. With it on, videos lagged on every device.\n  - Android TV: the four GPU passes are now one, straight from the decoded frame to the screen, with no intermediate image, and the app no longer waits for the GPU after every frame (only on one frame in six, to measure it).\n  - Apple TV and Android TV: Light and Medium use a 3×3 window instead of 5×5 (9 pixels read instead of 25), and fewer deband directions (Light 1 or 2, Strong 3 or 4). Strong keeps the 5×5 window for brightness.\n  - Medium smooths a little less than before; Strong is close to the old Medium.\n- Picture cleanup stays off by default: turn it on in Settings or in the player's menu.",
+          "downloadURL": "https://github.com/DominoLeChat/TizenTubeCobalt/releases/download/v2.6.6/TizenTube-Cobalt-tvOS.ipa",
+          "size": 56401778
+        },
+        {
+          "version": "2.6.5",
+          "buildVersion": "2.6.5",
+          "date": "2026-12-20T18:14:49Z",
+          "localizedDescription": "TizenTube Cobalt 2.6.5 is a stable release for Android TV / Google TV and Apple TV.\n\n## 🛠️ Changes and fixes\n\n- Android TV: the crash with picture cleanup is fixed. Since 2.6.2 the app could close when a video started with picture cleanup on. The crash log from an Android 14 projector showed the cause: a wrong Java reference when the cleanup was connected to the video decoder (\"Attempt to delete global reference as local JNI reference\"). Older Android versions let it pass, Android 14 stops the app.\n- Picture cleanup is now off by default, on Android TV and Apple TV, and turned off once for everyone at this update (on Apple TV it makes videos above 1080p at 30 fps lag). Turn it on in Settings or in the player's menu to try it; your choice is kept after that.",
+          "downloadURL": "https://github.com/DominoLeChat/TizenTubeCobalt/releases/download/v2.6.5/TizenTube-Cobalt-tvOS.ipa",
+          "size": 56401704
+        },
+        {
+          "version": "2.6.4",
+          "buildVersion": "2.6.4",
+          "date": "2026-12-20T17:02:08Z",
+          "localizedDescription": "TizenTube Cobalt 2.6.4 is a stable release for Android TV / Google TV and Apple TV.\n\n## 🛠️ Changes and fixes\n\n- Android TV: picture cleanup still closed the app on some devices when a video started. Two likely causes are fixed: every frame the decoder gives is now handed back to it (in 2.6.2 and 2.6.3 several frames could be taken at once, which could starve the decoder), and an error while reading a decoded frame now stops the cleanup instead of closing the app.\n- Picture cleanup is never switched off for being slow, on Apple TV and Android TV. At the lightest level it keeps running even when slower than the video, and the debug overlay now says \"kept on although slower than the video\" (it used to say \"still too slow\", which read as if it had stopped). Android TV no longer falls back to the decoded picture in that case.\n- Where it crashed: if the app still closes while the cleanup runs, the next start turns the cleanup off and the debug overlay's \"Cleanup\" line names the step it was at. Please send a photo of that line.",
+          "downloadURL": "https://github.com/DominoLeChat/TizenTubeCobalt/releases/download/v2.6.4/TizenTube-Cobalt-tvOS.ipa",
+          "size": 56401456
+        },
+        {
+          "version": "2.6.3",
+          "buildVersion": "2.6.3",
+          "date": "2026-12-20T13:49:06Z",
+          "localizedDescription": "TizenTube Cobalt 2.6.3 is a stable release for Android TV / Google TV and Apple TV.\n\n## 🛠️ Changes and fixes\n\n- Android TV: picture cleanup made safer for the GPU driver. Version 2.6.2 could close the app when a 1080p video started on a SHIELD TV Pro. The filter's loops now have fixed bounds (some TV GPU drivers mishandle loops whose length comes from a setting), and if the GPU reports an error the cleanup turns itself off for that video and the overlay says so, instead of drawing on.\n- Crash guard: if the app ever closes while the picture cleanup is running, the cleanup stays off the next time the app starts (the overlay says why), so one crash can't turn into a crash on every video. It is tried again the time after.",
+          "downloadURL": "https://github.com/DominoLeChat/TizenTubeCobalt/releases/download/v2.6.3/TizenTube-Cobalt-tvOS.ipa",
+          "size": 56400321
+        },
+        {
+          "version": "2.6.2",
+          "buildVersion": "2.6.2",
+          "date": "2026-12-20T10:50:46Z",
+          "localizedDescription": "TizenTube Cobalt 2.6.2 is a stable release for Android TV / Google TV and Apple TV.\r\n\r\n## 🛠️ Changes and fixes\r\n\r\n- Picture cleanup on Android TV measured itself wrongly and stopped. On a SHIELD TV playing 1080p at 60 fps it reported \"too slow (35.0 ms/frame for 41.7 ms between frames)\": the time included waiting for the screen, and frames the filter had skipped made the video look like 24 fps. It now times only its own GPU work, and counts skipped frames.\r\n- Lighter on Android TV: each level reads fewer pixels, and the debanding shares its reads between brightness and colour.\r\n- Debug overlay showed another video's streams. The app asks YouTube for the next video in advance, and the \"Offered\" line and the \"not playing the best resolution\" warning used that answer. They now use the formats of the video being played.\r\n- No judder when a device can't keep up: if even Light is too slow, frames are shown as decoded instead of being dropped, and the debug overlay says so.",
+          "downloadURL": "https://github.com/DominoLeChat/TizenTubeCobalt/releases/download/v2.6.2/TizenTube-Cobalt-tvOS.ipa",
+          "size": 56400338
+        },
+        {
+          "version": "2.6.1",
+          "buildVersion": "2.6.1",
+          "date": "2026-12-20T10:17:47Z",
+          "localizedDescription": "TizenTube Cobalt 2.6.1 is a stable release for Android TV / Google TV and Apple TV.\n\n## 🛠️ Changes and fixes\n\n- Picture cleanup never switches itself off any more. On a 4K video (3840×1608, 24 fps) on Apple TV it stopped as \"too slow\" at 30.8 ms per frame, although that left enough time to show every frame. It may now use up to 90% of the time between two frames (was 75%). If that's still not enough it goes one level lighter (Strong → Medium → Light), and at Light it keeps running and says so in the debug overlay.\n- Lighter on the GPU: the filter's work images use 16-bit floats instead of 32-bit (half the memory traffic, same result: whole code values stay exact), on Apple TV and Android TV.\n- Debug overlay: the \"Cleanup\" line now also shows the GPU time when the level is lowered.",
+          "downloadURL": "https://github.com/DominoLeChat/TizenTubeCobalt/releases/download/v2.6.1/TizenTube-Cobalt-tvOS.ipa",
+          "size": 56401787
+        },
+        {
+          "version": "2.6.0",
+          "buildVersion": "2.6.0",
+          "date": "2026-12-20T09:25:25Z",
+          "localizedDescription": "TizenTube Cobalt 2.6.0 is a stable release for Android TV / Google TV and Apple TV.\n\n## ✨ New\n\n- Picture cleanup on Android TV (same \"Picture cleanup\" entry as on Apple TV, in the settings and in the player's settings panel: Off / Light / Medium by default / Strong). Low-bitrate YouTube videos show blocks, shimmering around edges, color blotches and stair-stepped gradients. The decoder's frames now go through the same filters as on Apple TV, run on the TV's GPU (OpenGL ES), before they reach the screen. Each frame keeps the display time the player gave it, so picture and sound stay in sync. If the GPU can't keep up, the level goes down by itself (Strong → Medium → Light), then the cleanup stops for that video.\n  - For SDR videos up to 1440p, without DRM. HDR and 4K videos are shown as before.\n  - Switching the cleanup on takes effect at the next video; switching it off or changing the level is immediate.\n  - On NVIDIA SHIELD, the system's AI upscaling may not apply to the cleaned picture: set the cleanup to Off to compare.\n- Debug overlay: the \"Cleanup\" line now appears on Android TV too, with the cost per frame.",
+          "downloadURL": "https://github.com/DominoLeChat/TizenTubeCobalt/releases/download/v2.6.0/TizenTube-Cobalt-tvOS.ipa",
+          "size": 56399846
+        },
+        {
+          "version": "2.5.1",
+          "buildVersion": "2.5.1",
+          "date": "2026-12-20T08:46:12Z",
+          "localizedDescription": "TizenTube Cobalt 2.5.1 is a stable release for Android TV / Google TV and Apple TV.\n\n## 🛠️ Changes and fixes\n\n- Picture cleanup on Apple TV works on more videos: on some 1080p videos it switched itself off as \"too slow\" after a few seconds. It is now faster (the color pass reads a prepared brightness map instead of re-reading the full-size picture 100 times per pixel), the first frames (while the GPU warms up) are no longer counted, and when a video really is too heavy it goes one level lighter (Strong → Medium → Light) instead of switching off. The debug overlay shows the GPU time per frame and when the level was lowered.\n- Sound and picture stay in sync with the AI audio upscaler: the upscaler delays the sound by 21 ms. That delay is now compensated: on Apple TV the processed sound is scheduled 21 ms earlier, on Android TV the player's clock follows the sound actually heard. The picture cleanup adds no delay (each frame keeps its timestamp).\n- Debug overlay: the A/V sync line now works on Apple TV (picture and sound share one clock; it shows how far ahead frames reach the display, and warns if any arrive too late), and an \"Effects delay … compensated\" line appears under the audio output while the upscaler is on.",
+          "downloadURL": "https://github.com/DominoLeChat/TizenTubeCobalt/releases/download/v2.5.1/TizenTube-Cobalt-tvOS.ipa",
+          "size": 56400109
+        },
+        {
+          "version": "2.5.0",
+          "buildVersion": "2.5.0",
+          "date": "2026-12-19T23:36:37Z",
+          "localizedDescription": "TizenTube Cobalt 2.5.0 is a stable release for Android TV / Google TV and Apple TV.\r\n\r\n## ✨ New\r\n\r\n- Picture cleanup on Apple TV (new \"Nettoyage de l'image\" entry in the settings and in the player's settings panel: Off / Light / Medium by default / Strong). Low-bitrate YouTube videos show blocks, shimmering around edges, color blotches and stair-stepped gradients. Each decoded frame now goes through a GPU filter that smooths these out while keeping real edges, and comes out in 10 bits so that gradients stay smooth. It runs before the video upscale. Fine details can't be brought back: the filter removes artifacts, it doesn't recreate what compression threw away.\r\n- \"Now Playing\" on Apple TV: the app now sends the title, channel, thumbnail, play/pause state, duration, position and video id to the system. Home Assistant (Apple TV integration) and Control Center show them, and remote commands work (play, pause, next, previous, ±10 s).\r\n- Debug overlay, video section: it now lists the video streams YouTube offers and warns when a higher definition exists but isn't played. A \"Nettoyage\" line shows the picture cleanup's level and cost per frame (Apple TV).\r\n\r\n## 🛠️ Changes and fixes\r\n\r\n- Top Shelf on Apple TV: it stayed empty in 2.4.0. The Top Shelf extension is removed: the Apple TV now shows the app's colored triangles image. The \"Recommendations on the home screen\" switch only appears on Android TV.\r\n- Version number on Apple TV: ATVLoadly and the system showed \"1.0\"; they now show the real version.\r\n- Sound defaults: neutral preset with the preamp at -1 dB for headroom, AI audio upscaler on Medium, Exciter off. Settings saved by 2.4.0 or earlier are reset once to these defaults (the \"best audio stream\" choice is kept). Sonic (BBE-like) is removed from the menu.\r\n- Language: the YouTube interface goes back to the language of the device once, at this update. After that, only you change it, in YouTube's settings.\r\n- Android TV \"Now Playing\": the title and image were missing for the first video of each session: fixed.",
+          "downloadURL": "https://github.com/DominoLeChat/TizenTubeCobalt/releases/download/v2.5.0/TizenTube-Cobalt-tvOS.ipa",
+          "size": 56395074
+        },
+        {
+          "version": "2.4.0",
+          "buildVersion": "2.4.0",
+          "date": "2026-12-19T18:03:23Z",
+          "localizedDescription": "TizenTube Cobalt 2.4.0 is a stable release for Android TV / Google TV and Apple TV.\n\n## ✨ New\n\n- Interface in the language of your TV. At the very first launch, YouTube opens in the language of the TV (Android TV) or of the Apple TV, like the official app. After that, only you change it, in YouTube's settings. A language you already chose by hand is kept.\n- Compressed sound restoration (Sound enhancement › Compressed sound restoration):\n  - AI audio upscaler (Light / Medium / Strong, Medium by default): a small neural network that runs on the device fills the gaps that compression leaves in the treble (the \"metallic\" sound) and rebuilds the cut-off high frequencies. 21 ms of latency.\n  - Sonic (BBE-like) and Exciter (Aphex-like), both off by default.\n  - \"Recreated treble\" moved into this menu.\n- Top Shelf on Apple TV: when there are no recommendations to show, the colored TizenTube image is shown instead of an empty shelf. New switch \"Recommendations on the home screen\" in the settings (on by default) for Android TV and Apple TV.\n- Debug overlay, audio section: it now shows the audio stream really being played (itag), its real bitrate, the formats YouTube offers, the Opus/AAC details, the measured bandwidth before and after the effects, and the audio output on Apple TV (HDMI, AirPlay, Bluetooth…).\n\n## 🛠️ Changes and fixes\n\n- The language chosen in YouTube's settings is kept. On some Apple TVs, choosing French went back to English after the app reloaded: fixed.\n- Video upscale is always on on Apple TV (tvOS 26 or later); the \"Upscale vidéo\" switch is gone. On Android TV, upscaling remains the device's own setting (SHIELD TV: \"AI upscaling\").\n- `installer-apple-tv.sh` stopped with \"command not found\" since the Top Shelf was added: fixed. If your Apple account refuses the App Group, the app is installed without the Top Shelf extension.",
+          "downloadURL": "https://github.com/DominoLeChat/TizenTubeCobalt/releases/download/v2.4.0/TizenTube-Cobalt-tvOS.ipa",
+          "size": 57638627
+        },
+        {
+          "version": "2.3.0",
+          "buildVersion": "2.3.0",
+          "date": "2026-12-17T00:37:11Z",
+          "localizedDescription": "TizenTube Cobalt 2.3.0 is the stable release for Android TV / Google TV and Apple TV. Both platforms now get the same features from the same release, and Android TV has a single APK for all devices.\n\n## ✨ New\n\n- One APK for every Android TV device. `TizenTubeCobalt-v2.3.0.apk` contains the 32-bit and 64-bit versions of the app, and Android installs the right one: 64-bit on 64-bit devices, 32-bit on the others, such as the 2019 NVIDIA SHIELD TV (which keeps its fixes). No more choosing between `-arm` and `-arm64`.\n- Update notice on Apple TV. Apple TV apps cannot update themselves outside the App Store, so when a new version is out, a notice shows for a few seconds in the top right corner. It never covers a playing video and shows at most once a day. Nothing is downloaded: install the new version as usual.\n- Sound enhancement on AAC videos on Apple TV. The equalizer and other audio effects now also work on videos that only have AAC audio (they already worked on Opus). Multichannel and protected audio are left untouched.\n- Video upscale (\"Upscale vidéo\" switch, off by default). On Apple TV (tvOS 26 or later), Apple's AI super-resolution upscales SDR VP9 videos to the screen resolution; the debug overlay shows when it is active. On Android TV, the menu points to the device's own AI upscaling setting (on the SHIELD TV).\n\n## 🛠️ Fixes\n\n- The 4K badge no longer shows up large in the middle of the \"Up next\" screen at the end of a video.",
+          "downloadURL": "https://github.com/DominoLeChat/TizenTubeCobalt/releases/download/v2.3.0/TizenTube-Cobalt-tvOS.ipa",
+          "size": 58127771
+        },
+        {
+          "version": "2.1.1",
+          "buildVersion": "2.1.1",
+          "date": "2026-12-15T06:18:26Z",
+          "localizedDescription": "TizenTube Cobalt 2.1.1 is the first stable release of the 2.1 series. It brings 4K / 8K / HDR badges on thumbnails, YouTube recommendations on the Android TV and Apple TV home screens, and the Apple TV app (beta in 2.1.0).\n\n## ✨ New\n\n- 4K, 8K and HDR badges on video thumbnails, in the line under the title next to the views and date, like YouTube's former badge. The app checks each video once and remembers the answer, so the badges appear after a moment and cost nothing afterwards. Can be turned off with `ttcQualityBadge = false` in the TizenTube configuration.\n- Recommendations on the home screen. Videos from your YouTube home page appear in a \"TizenTube\" channel on the Android TV home screen and in the Top Shelf on Apple TV; picking one opens it in TizenTube. Shorts, ads and anything age-restricted, flagged or hidden by Restricted Mode are left out.\n- Apple TV (tvOS): hardware VP9 up to 4K60 HDR10, TizenTube built in (ad blocking, SponsorBlock, menus, debug overlay, audio effects on Opus audio), and a full-screen TizenTube background in the Top Shelf.\n\n### Apple TV: known limitations\n\n- Apple does not allow JIT compilers in third-party tvOS apps, so the interface is a bit slower than on Android and the first launch takes longer.\n- No AV1 (the Apple TV has no AV1 decoder) and no WebAssembly.\n- No in-app updater on Apple TV: install new versions by hand. Download `TizenTube-Cobalt-tvOS.ipa` (added to this release when the Apple TV build finishes) and install it with a sideloading tool that signs it with your Apple account, such as ATVLoadly or Sideloadly. With a free account, the app must be re-signed every 7 days.",
+          "downloadURL": "https://github.com/DominoLeChat/TizenTubeCobalt/releases/download/v2.1.1/TizenTube-Cobalt-tvOS.ipa",
+          "size": 58112985
+        },
+        {
+          "version": "2.1.0",
+          "buildVersion": "2.1.0",
+          "date": "2026-12-14T21:58:06Z",
+          "localizedDescription": "Beta. TizenTube Cobalt 2.1.0 is the first build for Apple TV, next to the usual Android TV APKs. The Android app has the same features as 2.0.9; this release mostly adds tvOS.\n\n## 🍏 New: Apple TV (tvOS)\n\n- Hardware VP9, up to 4K60 HDR10. The app turns on Apple's VP9 decoder (tvOS 26.2 and later), so VP9 and VP9.2 HDR videos are decoded by the Apple TV chip. Tested on an Apple TV 4K (3rd gen): 4K60 HDR10 with no dropped frames.\n- TizenTube built in: ad blocking, SponsorBlock, the TizenTube menus and the debug overlay work as on Android.\n- Audio effects (TizenTube audio enhancement settings) apply to Opus audio, which YouTube uses for most videos.\n- Works with a free Apple account. The app does not need the \"Extended Virtual Addressing\" capability, which free accounts can't get.\n- Faster streaming: QUIC is turned off on Apple TV, where it capped downloads below the bitrate of 4K60 videos.\n\n### Known limitations\n\n- Apple does not allow JIT compilers in third-party tvOS apps, so YouTube's JavaScript runs in an interpreter. The interface is a bit slower than on Android, and the first launch takes longer.\n- No AV1 (the Apple TV has no AV1 decoder) and no WebAssembly.\n- No in-app updater on Apple TV yet: install new versions by hand.\n\n### Installing on Apple TV\n\nDownload `TizenTube-Cobalt-tvOS.ipa` (added to this release when the Apple TV build finishes) and install it with a sideloading tool that signs it with your Apple account, such as ATVLoadly or Sideloadly. With a free account, the app must be re-signed every 7 days.\n\nFrom a Mac with Xcode, `.github/tizentube/tvos/compiler-sur-mac.sh` builds the app and `.github/tizentube/tvos/installer-apple-tv.sh` signs and installs it.",
+          "downloadURL": "https://github.com/DominoLeChat/TizenTubeCobalt/releases/download/v2.1.0/TizenTube-Cobalt-tvOS.ipa",
+          "size": 53352338
+        }
+      ]
+    }
+  ],
+  "news": []
+}
