@@ -1019,6 +1019,14 @@ void MediaSessionImpl::OnPresentationsChanged(bool has_presentation) {
   RebuildAndNotifyMediaSessionInfoChanged();
 }
 
+bool AudioFocusDelegate::IsOtherAppPlayingAudio() const {
+  return false;
+}
+
+bool MediaSessionImpl::IsOtherAppPlayingAudio() const {
+  return delegate_->IsOtherAppPlayingAudio();
+}
+
 AudioFocusDelegate::AudioFocusResult MediaSessionImpl::RequestSystemAudioFocus(
     AudioFocusType audio_focus_type) {
   // |kGainTransient| is not used in MediaSessionImpl.

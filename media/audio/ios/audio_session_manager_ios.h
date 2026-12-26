@@ -23,6 +23,9 @@ class AudioSessionManagerIOS {
   // Activate and Deactivate AVAudioSession.
   void SetActive(bool active);
 
+  // TizenTube: whether another app is playing audio (non-mixable).
+  bool IsOtherAudioPlaying();
+
   // Methods to support AudioManagerIOS
   bool HasAudioHardware(bool is_input);
   void GetAudioDeviceInfo(bool is_input, media::AudioDeviceNames* device_names);

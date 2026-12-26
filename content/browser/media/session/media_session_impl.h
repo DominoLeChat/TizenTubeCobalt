@@ -123,6 +123,9 @@ class MediaSessionImpl : public MediaSession,
   // Called when the position state of the session might have changed.
   CONTENT_EXPORT void RebuildAndNotifyMediaPositionChanged();
 
+  // TizenTube: see AudioFocusDelegate::IsOtherAppPlayingAudio().
+  bool IsOtherAppPlayingAudio() const;
+
   // Returns if the session is currently active.
   CONTENT_EXPORT bool IsActive() const;
 

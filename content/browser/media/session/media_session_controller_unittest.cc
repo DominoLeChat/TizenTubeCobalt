@@ -32,6 +32,10 @@ class FakeAudioFocusDelegate : public content::AudioFocusDelegate {
     audio_focus_result_ = result;
   }
 
+  void set_other_app_playing_audio(bool playing) {
+    other_app_playing_audio_ = playing;
+  }
+
   // content::AudioFocusDelegate:
   AudioFocusResult RequestAudioFocus(
       media_session::mojom::AudioFocusType audio_focus_type) override {
@@ -39,6 +43,9 @@ class FakeAudioFocusDelegate : public content::AudioFocusDelegate {
     return audio_focus_result_;
   }
   void AbandonAudioFocus() override { audio_focus_type_.reset(); }
+  bool IsOtherAppPlayingAudio() const override {
+    return other_app_playing_audio_;
+  }
   std::optional<media_session::mojom::AudioFocusType> GetCurrentFocusType()
       const override {
     return audio_focus_type_;
@@ -53,6 +60,7 @@ class FakeAudioFocusDelegate : public content::AudioFocusDelegate {
  private:
   std::optional<media_session::mojom::AudioFocusType> audio_focus_type_;
   AudioFocusResult audio_focus_result_ = AudioFocusResult::kSuccess;
+  bool other_app_playing_audio_ = false;
 };
 
 // Helper class that provides an implementation of the media::mojom::MediaPlayer
@@ -396,6 +404,46 @@ class MediaSessionControllerTest : public RenderViewHostImplTestHarness {
   std::unique_ptr<TestMediaPlayer> media_player_;
   raw_ptr<FakeAudioFocusDelegate> audio_focus_delegate_ = nullptr;
 };
+
+// TizenTube: a preview leaves the music of another app alone, until its video
+// is opened.
+TEST_F(MediaSessionControllerTest, PreviewIsSilentWhileOtherAppPlays) {
+  contents()->NavigateAndCommit(GURL("https://www.youtube.com/tv#/"));
+  audio_focus_delegate_->set_other_app_playing_audio(true);
+  controller_->SetMetadata(true, true, media::MediaContentType::kPersistent);
+  media_player_->WaitUntilVolumeChanged();
+  EXPECT_TRUE(ReceivedMessageVolume(0.0));
+  ASSERT_TRUE(controller_->OnPlaybackStarted());
+  EXPECT_FALSE(media_session()->IsActive());
+
+  contents()->NavigateAndCommit(
+      GURL("https://www.youtube.com/tv#/watch?v=abc"));
+  controller_->OnPageChanged();
+  EXPECT_TRUE(media_session()->IsActive());
+  media_player_->WaitUntilVolumeChanged();
+  EXPECT_TRUE(ReceivedMessageVolume(1.0));
+}
+
+TEST_F(MediaSessionControllerTest, PreviewKeepsSoundWithoutOtherApp) {
+  contents()->NavigateAndCommit(GURL("https://www.youtube.com/tv#/"));
+  controller_->SetMetadata(true, true, media::MediaContentType::kPersistent);
+  ASSERT_TRUE(controller_->OnPlaybackStarted());
+  EXPECT_TRUE(media_session()->IsActive());
+}
+
+TEST_F(MediaSessionControllerTest, VideoTakesFocusWhileOtherAppPlays) {
+  contents()->NavigateAndCommit(
+      GURL("https://www.youtube.com/tv#/watch?v=abc"));
+  audio_focus_delegate_->set_other_app_playing_audio(true);
+  controller_->SetMetadata(true, true, media::MediaContentType::kPersistent);
+  ASSERT_TRUE(controller_->OnPlaybackStarted());
+  EXPECT_TRUE(media_session()->IsActive());
+
+  // The video goes on in a corner of the home screen: it keeps its sound.
+  contents()->NavigateAndCommit(GURL("https://www.youtube.com/tv#/"));
+  controller_->OnPageChanged();
+  EXPECT_TRUE(media_session()->IsActive());
+}
 
 TEST_F(MediaSessionControllerTest, NoAudioNoSession) {
   controller_->SetMetadata(false, true, media::MediaContentType::kPersistent);

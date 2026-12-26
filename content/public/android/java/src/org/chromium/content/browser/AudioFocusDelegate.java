@@ -10,6 +10,7 @@ import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Handler;
+import android.os.SystemClock;
 
 import org.jni_zero.CalledByNative;
 import org.jni_zero.JNINamespace;
@@ -40,6 +41,15 @@ public class AudioFocusDelegate implements AudioManager.OnAudioFocusChangeListen
     private int mFocusType;
     private boolean mIsDucking;
     private @Nullable AudioFocusRequest mFocusRequest;
+
+    // TizenTube: how long our own audio track may still count as music after the
+    // audio focus was given back.
+    private static final long OWN_AUDIO_TAIL_MS = 3000;
+
+    // TizenTube: whether this app has the audio focus, and until when music
+    // heard by the system may still be ours (SystemClock.elapsedRealtime()).
+    private boolean mHasFocus;
+    private long mOwnAudioUntilMs;
 
     // Native pointer to C++ content::AudioFocusDelegateAndroid.
     // It will be set to 0 when the native AudioFocusDelegateAndroid object is destroyed.
@@ -72,12 +82,33 @@ public class AudioFocusDelegate implements AudioManager.OnAudioFocusChangeListen
                 transientFocus
                         ? AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
                         : AudioManager.AUDIOFOCUS_GAIN;
-        return requestAudioFocusInternal();
+        mHasFocus = requestAudioFocusInternal();
+        return mHasFocus;
+    }
+
+    /**
+     * TizenTube: whether another app is playing music. AudioManager.isMusicActive() also counts
+     * our own audio, so the answer is no while we have the audio focus (other players stopped) and
+     * just after we gave it back.
+     */
+    @CalledByNative
+    private boolean isOtherAppPlayingAudio() {
+        assert ThreadUtils.runningOnUiThread();
+        if (mHasFocus || SystemClock.elapsedRealtime() < mOwnAudioUntilMs) return false;
+        AudioManager am =
+                (AudioManager)
+                        ContextUtils.getApplicationContext()
+                                .getSystemService(Context.AUDIO_SERVICE);
+        return am.isMusicActive();
     }
 
     @CalledByNative
     private void abandonAudioFocus() {
         assert ThreadUtils.runningOnUiThread();
+        if (mHasFocus) {
+            mHasFocus = false;
+            mOwnAudioUntilMs = SystemClock.elapsedRealtime() + OWN_AUDIO_TAIL_MS;
+        }
         AudioManager am =
                 (AudioManager)
                         ContextUtils.getApplicationContext()
@@ -142,6 +173,7 @@ public class AudioFocusDelegate implements AudioManager.OnAudioFocusChangeListen
 
         switch (focusChange) {
             case AudioManager.AUDIOFOCUS_GAIN:
+                mHasFocus = true;
                 if (mIsDucking) {
                     AudioFocusDelegateJni.get()
                             .onStopDucking(
@@ -153,6 +185,9 @@ public class AudioFocusDelegate implements AudioManager.OnAudioFocusChangeListen
                 }
                 break;
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+                // Another app plays now.
+                mHasFocus = false;
+                mOwnAudioUntilMs = 0;
                 AudioFocusDelegateJni.get()
                         .onSuspend(mNativeAudioFocusDelegateAndroid, AudioFocusDelegate.this);
                 break;
@@ -163,6 +198,8 @@ public class AudioFocusDelegate implements AudioManager.OnAudioFocusChangeListen
                 break;
             case AudioManager.AUDIOFOCUS_LOSS:
                 abandonAudioFocus();
+                // Another app plays now.
+                mOwnAudioUntilMs = 0;
                 AudioFocusDelegateJni.get()
                         .onSuspend(mNativeAudioFocusDelegateAndroid, AudioFocusDelegate.this);
                 break;

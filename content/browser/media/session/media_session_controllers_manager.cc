@@ -163,6 +163,16 @@ void MediaSessionControllersManager::OnVideoVisibilityChanged(
   controller->OnVideoVisibilityChanged(meets_visibility_threshold);
 }
 
+void MediaSessionControllersManager::OnPageChanged() {
+  if (!IsMediaSessionEnabled()) {
+    return;
+  }
+
+  for (auto& entry : controllers_map_) {
+    entry.second->OnPageChanged();
+  }
+}
+
 MediaSessionController* MediaSessionControllersManager::FindOrCreateController(
     const MediaPlayerId& id) {
   auto it = controllers_map_.find(id);

@@ -13,6 +13,7 @@
 #include "content/public/browser/media_device_id.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
+#include "content/public/browser/tizentube_page_kind.h"
 #include "media/base/media_content_type.h"
 
 namespace content {
@@ -272,10 +273,34 @@ bool MediaSessionController::IsMediaSessionNeeded() const {
   return has_audio_ && !web_contents_->IsAudioMuted();
 }
 
+bool MediaSessionController::ShouldBeSilentPreview() const {
+  if (had_media_session_ || !has_audio_ ||
+      web_contents_->HasPictureInPictureVideo() ||
+      !IsTizenTubeBrowsePage(web_contents_->GetLastCommittedURL().ref())) {
+    return false;
+  }
+  // Decided once per preview: on Android its own audio track would count as
+  // music afterwards.
+  return is_silent_preview_ || media_session_->IsOtherAppPlayingAudio();
+}
+
+void MediaSessionController::OnPageChanged() {
+  if (is_silent_preview_ && !ShouldBeSilentPreview()) {
+    AddOrRemovePlayer();
+  }
+}
+
 bool MediaSessionController::AddOrRemovePlayer() {
-  const bool needs_session = IsMediaSessionNeeded();
+  const bool silent_preview = ShouldBeSilentPreview();
+  if (silent_preview != is_silent_preview_) {
+    is_silent_preview_ = silent_preview;
+    OnSetVolumeMultiplier(player_id_, silent_preview ? 0.0 : 1.0);
+  }
+
+  const bool needs_session = !silent_preview && IsMediaSessionNeeded();
 
   if (needs_session) {
+    had_media_session_ = true;
     // Attempt to add a session even if we already have one.  MediaSession
     // expects AddPlayer() to be called after OnPlaybackPaused() to reactivate
     // the session.

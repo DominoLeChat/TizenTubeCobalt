@@ -34,6 +34,8 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "content/public/browser/media_session.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/tizentube_page_kind.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "mojo/public/cpp/bindings/receiver.h"
@@ -229,14 +231,20 @@ std::vector<GURL> ArtworkCandidates(
   return result;
 }
 
-void ConfigureAudioSession() {
-  // tvOS only gives the "Now Playing" slot to an app whose audio session
-  // plays (non-mixable). Video apps use the playback category.
+// tvOS only gives the "Now Playing" slot to an app whose audio session plays
+// and is |exclusive| (non-mixable), but such a session also stops the music of
+// other apps. So the session is exclusive for videos only: opening the app and
+// browsing leave the music alone.
+void ConfigureAudioSession(bool exclusive) {
   NSError* error = nil;
   AVAudioSession* session = [AVAudioSession sharedInstance];
+  AVAudioSessionCategoryOptions options = 0;
+  if (!exclusive) {
+    options = AVAudioSessionCategoryOptionMixWithOthers;
+  }
   if (![session setCategory:AVAudioSessionCategoryPlayback
                        mode:AVAudioSessionModeMoviePlayback
-                    options:0
+                    options:options
                       error:&error]) {
     LOG(WARNING) << "[TizenTube now playing] audio session category: "
                  << base::SysNSStringToUTF8(error.localizedDescription);
@@ -250,7 +258,7 @@ class NowPlayingTvosImpl : public NowPlayingTvos,
   explicit NowPlayingTvosImpl(content::WebContents* web_contents)
       : content::WebContentsObserver(web_contents),
         task_runner_(base::SequencedTaskRunner::GetCurrentDefault()) {
-    ConfigureAudioSession();
+    ConfigureAudioSession(/*exclusive=*/false);
     base::WeakPtr<NowPlayingTvosImpl> weak = weak_factory_.GetWeakPtr();
     scoped_refptr<base::SequencedTaskRunner> runner = task_runner_;
     void (^handler)(int, double) = ^(int command, double value) {
@@ -277,6 +285,15 @@ class NowPlayingTvosImpl : public NowPlayingTvos,
   }
 
   // content::WebContentsObserver:
+  void DidFinishNavigation(
+      content::NavigationHandle* navigation_handle) override {
+    // Also called when only the fragment changes (YouTube's screens).
+    if (navigation_handle->IsInPrimaryMainFrame() &&
+        navigation_handle->HasCommitted()) {
+      UpdateAudioSession();
+    }
+  }
+
   void WebContentsDestroyed() override {
     receiver_.reset();
     is_controllable_ = false;
@@ -292,6 +309,7 @@ class NowPlayingTvosImpl : public NowPlayingTvos,
     }
     is_controllable_ = info->is_controllable;
     is_playing_ = info->playback_state == MediaPlaybackState::kPlaying;
+    UpdateAudioSession();
     Publish();
   }
 
@@ -339,6 +357,31 @@ class NowPlayingTvosImpl : public NowPlayingTvos,
   }
 
  private:
+  // Makes the audio session exclusive when a video is started, and mixable
+  // again once it is over and its screen is closed.
+  void UpdateAudioSession() {
+    if (!web_contents()) {
+      return;
+    }
+    const std::string fragment = web_contents()->GetLastCommittedURL().ref();
+    bool exclusive = is_exclusive_;
+    if (content::IsTizenTubeWatchPage(fragment) ||
+        (is_playing_ && !content::IsTizenTubeBrowsePage(fragment))) {
+      // Set when the screen opens, before the sound starts: changing it during
+      // playback could interrupt the sound.
+      exclusive = true;
+    } else if (!is_controllable_) {
+      exclusive = false;
+    }
+    if (exclusive == is_exclusive_) {
+      return;
+    }
+    is_exclusive_ = exclusive;
+    ConfigureAudioSession(exclusive);
+    LOG(INFO) << "[TizenTube now playing] audio session "
+              << (exclusive ? "exclusive" : "mixable");
+  }
+
   static void RunOnMain(dispatch_block_t block) {
     if ([NSThread isMainThread]) {
       block();
@@ -521,6 +564,7 @@ class NowPlayingTvosImpl : public NowPlayingTvos,
   mojo::Receiver<media_session::mojom::MediaSessionObserver> receiver_{this};
   SBDNowPlayingCommands* __strong commands_ = nil;
 
+  bool is_exclusive_ = false;
   bool is_controllable_ = false;
   bool is_playing_ = false;
   std::optional<media_session::MediaMetadata> metadata_;

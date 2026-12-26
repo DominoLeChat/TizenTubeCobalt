@@ -37,6 +37,10 @@ class AudioFocusDelegate {
       media_session::mojom::AudioFocusType audio_focus_type) = 0;
   virtual void AbandonAudioFocus() = 0;
 
+  // TizenTube: whether another app (e.g. a music app in the background) is
+  // playing audio. False when the platform cannot tell.
+  virtual bool IsOtherAppPlayingAudio() const;
+
   // Retrieves the current |AudioFocusType| for the associated |MediaSession|.
   virtual std::optional<media_session::mojom::AudioFocusType>
   GetCurrentFocusType() const = 0;
