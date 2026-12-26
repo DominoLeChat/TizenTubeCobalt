@@ -34,7 +34,11 @@ AudioSessionManagerIOS::AudioSessionManagerIOS() {
             AVAudioSessionCategoryOptionDefaultToSpeaker |
             AVAudioSessionCategoryOptionMixWithOthers;
 #else
-  options = 0;
+  // TizenTube: this runs, and activates the session, when the app starts.
+  // Without this option it would stop the music of another app right then.
+  // cobalt/browser/tvos/now_playing_tvos.mm drops the option when a video is
+  // started.
+  options = AVAudioSessionCategoryOptionMixWithOthers;
 #endif
 
   AVAudioSessionCategory category;
@@ -133,6 +137,10 @@ void AudioSessionManagerIOS::SetActive(bool active) {
   } else {
     [audio_session setActive:NO error:nil];
   }
+}
+
+bool AudioSessionManagerIOS::IsOtherAudioPlaying() {
+  return [AVAudioSession sharedInstance].otherAudioPlaying;
 }
 
 bool AudioSessionManagerIOS::HasAudioHardware(bool is_input) {

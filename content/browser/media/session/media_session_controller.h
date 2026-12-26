@@ -120,7 +120,16 @@ class CONTENT_EXPORT MediaSessionController
   // Called when video visibility changes for the given media player.
   void OnVideoVisibilityChanged(bool meets_visibility_threshold);
 
+  // TizenTube: called when the address of the page changed. A preview that was
+  // silent becomes a normal video when its own screen opens.
+  void OnPageChanged();
+
  private:
+  // TizenTube: whether this player is the preview of a video, on a screen with
+  // lists of videos, while another app plays music. It then plays without
+  // sound and without a media session, so that the music goes on.
+  bool ShouldBeSilentPreview() const;
+
   bool IsMediaSessionNeeded() const;
 
   // Determines whether a session is needed and adds or removes the player
@@ -142,6 +151,11 @@ class CONTENT_EXPORT MediaSessionController
   // These objects are only created on the UI thread, so this is safe.
   static int player_count_;
   const int player_id_ = player_count_++;
+
+  bool is_silent_preview_ = false;
+  // Set once the player was added to the media session: it keeps its sound
+  // from then on (e.g. a video that continues in a corner of the home screen).
+  bool had_media_session_ = false;
 
   bool is_paused_ = true;
   // Playing or paused, but not ended.

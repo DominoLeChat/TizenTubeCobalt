@@ -99,6 +99,9 @@ class CONTENT_EXPORT MediaSessionControllersManager {
   void OnVideoVisibilityChanged(const MediaPlayerId& id,
                                 bool meets_visibility_threshold);
 
+  // TizenTube: called when the address of the page changed.
+  void OnPageChanged();
+
  private:
   using ControllersMap =
       std::map<MediaPlayerId, std::unique_ptr<MediaSessionController>>;

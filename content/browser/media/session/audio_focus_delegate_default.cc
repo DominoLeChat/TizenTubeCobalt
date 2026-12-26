@@ -16,6 +16,10 @@
 #include "services/media_session/public/cpp/features.h"
 #include "services/media_session/public/mojom/audio_focus.mojom.h"
 
+#if BUILDFLAG(IS_IOS_TVOS)
+#include "media/audio/ios/audio_session_manager_ios.h"
+#endif  // BUILDFLAG(IS_IOS_TVOS)
+
 namespace content {
 
 using media_session::mojom::AudioFocusType;
@@ -46,6 +50,9 @@ class AudioFocusDelegateDefault : public AudioFocusDelegate {
   // AudioFocusDelegate implementation.
   AudioFocusResult RequestAudioFocus(AudioFocusType audio_focus_type) override;
   void AbandonAudioFocus() override;
+#if BUILDFLAG(IS_IOS_TVOS)
+  bool IsOtherAppPlayingAudio() const override;
+#endif  // BUILDFLAG(IS_IOS_TVOS)
   std::optional<media_session::mojom::AudioFocusType> GetCurrentFocusType()
       const override;
   void MediaSessionInfoChanged(
@@ -141,6 +148,12 @@ void AudioFocusDelegateDefault::AbandonAudioFocus() {
   request_client_remote_.reset();
   audio_focus_.reset();
 }
+
+#if BUILDFLAG(IS_IOS_TVOS)
+bool AudioFocusDelegateDefault::IsOtherAppPlayingAudio() const {
+  return media::AudioSessionManagerIOS::GetInstance().IsOtherAudioPlaying();
+}
+#endif  // BUILDFLAG(IS_IOS_TVOS)
 
 std::optional<media_session::mojom::AudioFocusType>
 AudioFocusDelegateDefault::GetCurrentFocusType() const {

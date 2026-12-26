@@ -261,6 +261,16 @@ void MediaWebContentsObserver::RenderFrameDeleted(
   per_frame_factory_.erase(render_frame_host);
 }
 
+void MediaWebContentsObserver::DidFinishNavigation(
+    NavigationHandle* navigation_handle) {
+  // Also called when only the fragment changes, which is how YouTube on TV
+  // goes from one screen to another.
+  if (navigation_handle->IsInPrimaryMainFrame() &&
+      navigation_handle->HasCommitted()) {
+    session_controllers_manager_->OnPageChanged();
+  }
+}
+
 void MediaWebContentsObserver::DidStartNavigation(
     NavigationHandle* navigation_handle) {
   if (!navigation_handle->IsInPrimaryMainFrame()) {

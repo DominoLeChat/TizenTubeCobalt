@@ -461,6 +461,7 @@ source_set("browser_sources") {
     "swap_metrics_driver.h",
     "synthetic_trial_syncer.h",
     "touch_selection_controller_client_manager.h",
+    "tizentube_page_kind.h",
     "tracing_controller.h",
     "tracing_delegate.cc",
     "tracing_delegate.h",

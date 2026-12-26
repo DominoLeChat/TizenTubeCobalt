@@ -38,6 +38,7 @@ class AudioFocusDelegateAndroid : public AudioFocusDelegate,
   AudioFocusResult RequestAudioFocus(
       media_session::mojom::AudioFocusType audio_focus_type) override;
   void AbandonAudioFocus() override;
+  bool IsOtherAppPlayingAudio() const override;
   std::optional<media_session::mojom::AudioFocusType> GetCurrentFocusType()
       const override;
   const base::UnguessableToken& request_id() const override;
