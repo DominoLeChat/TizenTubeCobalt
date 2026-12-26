@@ -57,6 +57,10 @@
     <application android:name="{% block application_name %}dev.cobalt.app.CobaltApplication{% endblock %}"
             android:icon="@mipmap/ic_app"
             android:banner="@drawable/app_banner"
+            {# TizenTube: the libraries are stored uncompressed and aligned in the APK, so Android
+               loads them from there. Extracting them, the default, kept a second copy on the
+               device: 60 MB in 32-bit, 130 MB in 64-bit. #}
+            android:extractNativeLibs="false"
             android:zygotePreloadName="org.chromium.content_public.app.ZygotePreload"
             {# TizenTube: this manifest is the one of the released app, so it is not debuggable.
                A debuggable app runs with CheckJNI on every JNI call and without ART's
@@ -168,6 +172,15 @@
             android:name="android.support.FILE_PROVIDER_PATHS"
             android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- Deletes the downloaded update once it is installed. -->
+        <receiver
+            android:name="dev.cobalt.coat.AppUpdatedReceiver"
+            android:exported="false">
+          <intent-filter>
+            <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+          </intent-filter>
+        </receiver>
 
         <!-- Disables at startup init of Emoji2. See http://crbug.com/1205141 -->
         <provider

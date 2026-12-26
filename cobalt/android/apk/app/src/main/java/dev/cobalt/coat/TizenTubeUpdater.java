@@ -42,8 +42,11 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -122,6 +125,9 @@ public final class TizenTubeUpdater {
   /** After "Later", the update is offered again when the app comes back after this long. */
   private static final long REPROMPT_AFTER_MS = 12 * 60 * 60 * 1000L;
 
+  private static final long MAX_CRASH_REPORT_AGE_MS = 7 * 24 * 60 * 60 * 1000L;
+  private static final long MAX_CRASH_REPORTS_BYTES = 5 * 1024 * 1024;
+
   private static final int CONNECT_TIMEOUT_MS = 15_000;
   private static final int READ_TIMEOUT_MS = 30_000;
 
@@ -179,7 +185,7 @@ public final class TizenTubeUpdater {
 
   private TizenTubeUpdater(Context appContext) {
     mAppContext = appContext;
-    mUpdateDir = new File(appContext.getFilesDir(), "updates");
+    mUpdateDir = updateDir(appContext);
     mExecutor =
         Executors.newSingleThreadScheduledExecutor(
             r -> {
@@ -312,6 +318,10 @@ public final class TizenTubeUpdater {
     checkNow();
   }
 
+  private static File updateDir(Context context) {
+    return new File(context.getFilesDir(), "updates");
+  }
+
   private static boolean isSameRelease(String url, String version) {
     // Not the file name: "-v2.6.7-" is also the start of "-v2.6.7-beta.2-".
     return url.contains("/v" + version + "/");
@@ -331,15 +341,62 @@ public final class TizenTubeUpdater {
   // ---------------------------------------------------------------------------------------------
   // Background work (mExecutor thread).
 
+  /**
+   * Frees the storage that the app no longer needs: installed or unusable update files, and old
+   * crash reports. Runs after every install (AppUpdatedReceiver) and at every start.
+   */
+  static void deleteLeftovers(Context context) {
+    // The updater of the first versions downloaded to files/downloaded_app.apk.
+    new File(context.getFilesDir(), "downloaded_app.apk").delete();
+    File[] files = updateDir(context).listFiles();
+    String current = installedVersionName(context);
+    for (int i = 0; files != null && i < files.length; i++) {
+      String name = files[i].getName();
+      String version = name.endsWith(".apk") ? versionFromFileName(name) : null;
+      if (version == null || !ReleaseVersions.isNewer(version, current)) {
+        // Installed already, or a partial download.
+        Log.i(TAG, "Deleting " + name + " (" + files[i].length() + " bytes)");
+        files[i].delete();
+      }
+    }
+    deleteOldCrashReports(new File(context.getCacheDir(), "crashpad"));
+  }
+
+  /**
+   * Crashpad never prunes its reports on Android TV ("--no-periodic-tasks" in crashpad_android.cc):
+   * keep the recent ones only, up to MAX_CRASH_REPORTS_BYTES.
+   */
+  private static void deleteOldCrashReports(File database) {
+    List<File> reports = new ArrayList<>();
+    for (String dir : new String[] {"new", "pending", "completed"}) {
+      File[] files = new File(database, dir).listFiles(File::isFile);
+      if (files != null) {
+        Collections.addAll(reports, files);
+      }
+    }
+    // Sorted by a copy of the dates, which another process could change meanwhile.
+    Map<File, Long> dates = new HashMap<>();
+    for (File f : reports) {
+      dates.put(f, f.lastModified());
+    }
+    Collections.sort(reports, (a, b) -> Long.compare(dates.get(b), dates.get(a)));
+    long oldest = System.currentTimeMillis() - MAX_CRASH_REPORT_AGE_MS;
+    long total = 0;
+    for (File f : reports) {
+      total += f.length();
+      if (total > MAX_CRASH_REPORTS_BYTES || dates.get(f) < oldest) {
+        f.delete();
+      }
+    }
+  }
+
   /** Finds an update downloaded during an earlier run, and removes the stale ones. */
   private void restoreDownloadedUpdate() {
-    // Leftover of the previous updater, which downloaded to files/downloaded_app.apk.
-    new File(mAppContext.getFilesDir(), "downloaded_app.apk").delete();
+    deleteLeftovers(mAppContext);
     File[] files = mUpdateDir.listFiles();
     if (files == null) {
       return;
     }
-    String current = installedVersionName();
     String downloadedBeta = isBetaChannel() ? "" : prefs().getString(PREF_DOWNLOADED_BETA, "");
     for (File f : files) {
       String version = versionFromFileName(f.getName());
@@ -347,15 +404,10 @@ public final class TizenTubeUpdater {
         // Not for the stable channel, unless the next check says that it was promoted.
         continue;
       }
-      if (version != null
-          && f.getName().endsWith(".apk")
-          && getReady() == null
-          && ReleaseVersions.isNewer(version, current)
-          && verifyApk(f, version)) {
+      if (version != null && getReady() == null && verifyApk(f, version)) {
         Log.i(TAG, "Update " + version + " downloaded earlier is ready to install");
         setReady(new Ready(f, version, ""));
       } else {
-        // Installed already, partial download or invalid file.
         f.delete();
       }
     }
@@ -501,6 +553,10 @@ public final class TizenTubeUpdater {
         out.write(buffer, 0, n);
         total += n;
       }
+    } catch (IOException e) {
+      // Connection lost or storage full: don't keep the space until the next attempt.
+      partial.delete();
+      throw e;
     } finally {
       conn.disconnect();
     }
@@ -601,12 +657,13 @@ public final class TizenTubeUpdater {
   }
 
   private String installedVersionName() {
+    return installedVersionName(mAppContext);
+  }
+
+  private static String installedVersionName(Context context) {
     try {
       String name =
-          mAppContext
-              .getPackageManager()
-              .getPackageInfo(mAppContext.getPackageName(), 0)
-              .versionName;
+          context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
       return name != null ? name : "";
     } catch (PackageManager.NameNotFoundException e) {
       return "";
