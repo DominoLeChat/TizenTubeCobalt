@@ -151,6 +151,7 @@ android_library("cobalt_main_java") {
   sources = [
     "apk/app/src/main/java/dev/cobalt/coat/AdvertisingId.java",
     "apk/app/src/main/java/dev/cobalt/coat/AppEventBridge.java",
+    "apk/app/src/main/java/dev/cobalt/coat/AppUpdatedReceiver.java",
     "apk/app/src/main/java/dev/cobalt/coat/AudioPermissionRequester.java",
     "apk/app/src/main/java/dev/cobalt/coat/BaseCobaltActivity.java",
     "apk/app/src/main/java/dev/cobalt/coat/BaseStarboardBridge.java",
