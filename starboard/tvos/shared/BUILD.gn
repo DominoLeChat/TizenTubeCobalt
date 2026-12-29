@@ -104,6 +104,8 @@ static_library("starboard_platform") {
     "media/audio_queue_audio_sink_type.mm",
     "media/audio_sink_get_max_channels.mm",
     "media/audio_sink_get_nearest_supported_sample_frequency.mm",
+    "media/av1_hw_av_video_sample_buffer_builder.h",
+    "media/av1_hw_av_video_sample_buffer_builder.mm",
     "media/av_audio_sample_buffer_builder.h",
     "media/av_audio_sample_buffer_builder.mm",
     "media/av_sample_buffer_audio_renderer.h",
