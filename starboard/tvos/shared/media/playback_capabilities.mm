@@ -71,7 +71,7 @@ bool IsAppleTVHDPriv() {
 
 bool IsAppleTV4KPriv() {
   static constexpr std::string_view kAppleTV4KModels[] = {
-      "AppleTV6-2", "AppleTV11-1", "AppleTV14-1"};
+      "AppleTV6-2", "AppleTV11-1", "AppleTV14-1", "AppleTV18-1"};
   const std::string model =
       starboard::GetSystemPropertyString(kSbSystemPropertyModelName);
   return std::ranges::find(kAppleTV4KModels, model) !=

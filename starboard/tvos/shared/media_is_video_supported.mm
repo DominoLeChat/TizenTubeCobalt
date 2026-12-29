@@ -153,6 +153,13 @@ bool MediaIsVideoSupported(SbMediaVideoCodec video_codec,
         // Cap resolution to 4k for AV1 implementation verification.
         return frame_height <= 2160 && frame_width <= 3840;
       }
+#else
+      // TizenTube: hardware AV1 (see Av1HwAVVideoSampleBufferBuilder) up to
+      // 4K60, HDR10 included, on the Apple TV 4K (4th generation) and later.
+      // Main profile only, no software fallback.
+      if (PlaybackCapabilities::IsHwAv1Supported() && profile <= 0) {
+        return frame_height <= 2160 && frame_width <= 3840;
+      }
 #endif  // defined(COBALT_INTERNAL_BUILD)
     }
   }  // @autoreleasepool

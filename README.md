@@ -32,7 +32,7 @@ It is built on [Cobalt](https://cobalt.dev), the lightweight HTML5 runtime that 
 | | 📺 Android TV / Google TV | 🍏 Apple TV |
 | --- | --- | --- |
 | Devices | Android TV 7 or later, 32 or 64-bit (one APK for all) | Apple TV 4K, tvOS 26.2 or later |
-| Video | Hardware VP9 and AV1 when the device has them, HDR, frame rate switching | Hardware VP9 up to 4K60 HDR10 (no AV1 decoder on Apple TV) |
+| Video | Hardware VP9 and AV1 when the device has them, HDR, frame rate switching | Hardware VP9 up to 4K60 HDR10, hardware AV1 on the Apple TV 4K (4th generation) |
 | Sound enhancement | All audio | Opus and AAC (stereo) |
 | Home screen | "TizenTube" recommendations channel | TizenTube image in the Top Shelf |
 | Updates | Downloaded in the background, installed in one click | Through ATVLoadly's AltStore source, or a notice in the app |
